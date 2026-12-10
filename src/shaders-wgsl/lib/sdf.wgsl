@@ -88,10 +88,13 @@ fn continuousRoundedRectSDF(p_in: vec2f, halfSize_in: vec2f, radius: f32) -> f32
   var topNormal = vec2f(0.0, 1.0);
   if (side.z > 0.0) { sideNormal = normalize(vec2f(side.y, side.z)); }
   if (top.z > 0.0) { topNormal = normalize(vec2f(top.z, top.y)); }
-  var circlePoint = radial / max(length(radial), 0.0000001);
-  if (sideNormal.x * radial.y - sideNormal.y * radial.x < 0.0) { circlePoint = sideNormal; }
-  else if (radial.x * topNormal.y - radial.y * topNormal.x < 0.0) { circlePoint = topNormal; }
-  else if (dot(radial, radial) < 0.000000000001) { circlePoint = sideNormal; }
+  var inArcCone = radial.x >= 0.0 && radial.y >= 0.0 &&
+    sideNormal.x * radial.y - sideNormal.y * radial.x > 0.0 &&
+    radial.x * topNormal.y - radial.y * topNormal.x > 0.0;
+  var circlePoint = select(topNormal, sideNormal, dot(radial, sideNormal) >= dot(radial, topNormal));
+  if (inArcCone && dot(radial, radial) >= 0.000000000001) {
+    circlePoint = radial / max(length(radial), 0.0000001);
+  }
   var circleOffset = radial - circlePoint;
   var circleCandidate = vec2f(dot(circleOffset, circleOffset), dot(circleOffset, circlePoint));
   if (circleCandidate.x < nearest.x) { nearest = circleCandidate; }
