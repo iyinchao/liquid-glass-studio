@@ -88,10 +88,12 @@ float continuousRoundedRectSDF(vec2 p, vec2 halfSize, float radius) {
   vec2 topNormal = vec2(0.0, 1.0);
   if (side.z > 0.0) sideNormal = normalize(vec2(side.y, side.z));
   if (top.z > 0.0) topNormal = normalize(vec2(top.z, top.y));
-  vec2 circlePoint = radial / max(length(radial), 0.0000001);
-  if (sideNormal.x * radial.y - sideNormal.y * radial.x < 0.0) circlePoint = sideNormal;
-  else if (radial.x * topNormal.y - radial.y * topNormal.x < 0.0) circlePoint = topNormal;
-  else if (dot(radial, radial) < 0.000000000001) circlePoint = sideNormal;
+  bool inArcCone = radial.x >= 0.0 && radial.y >= 0.0 &&
+    sideNormal.x * radial.y - sideNormal.y * radial.x > 0.0 &&
+    radial.x * topNormal.y - radial.y * topNormal.x > 0.0;
+  vec2 circlePoint = inArcCone && dot(radial, radial) >= 0.000000000001
+    ? radial / max(length(radial), 0.0000001)
+    : (dot(radial, sideNormal) >= dot(radial, topNormal) ? sideNormal : topNormal);
   vec2 circleOffset = radial - circlePoint;
   vec2 circleCandidate = vec2(dot(circleOffset, circleOffset), dot(circleOffset, circlePoint));
   if (circleCandidate.x < nearest.x) nearest = circleCandidate;
