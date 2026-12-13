@@ -615,25 +615,45 @@ export async function gpuLoadTextureFromURL(
     img.src = url;
   });
 
-  const bitmap = await createImageBitmap(img);
-  const w = bitmap.width;
-  const h = bitmap.height;
+  const { naturalWidth, naturalHeight } = img;
+  const maxSize = device.limits.maxTextureDimension2D;
+  const scale = maxSize / Math.max(naturalWidth, naturalHeight);
+  const bitmap = await createImageBitmap(img, scale < 1 ? {
+    resizeWidth: Math.max(1, Math.round(naturalWidth * scale)),
+    resizeHeight: Math.max(1, Math.round(naturalHeight * scale)),
+    resizeQuality: 'high',
+  } : undefined);
 
-  const texture = device.createTexture({
-    size: [w, h],
-    format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-  });
+  let texture: GPUTexture | undefined;
+  try {
+    const { width, height } = bitmap;
+    // WebGPU can return an invalid texture and report the error asynchronously.
+    device.pushErrorScope('internal');
+    device.pushErrorScope('out-of-memory');
+    device.pushErrorScope('validation');
+    let errors: (GPUError | null)[];
+    try {
+      texture = gpuCreateEmptyTexture(device, width, height);
+      device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [width, height]);
+    } finally {
+      errors = await Promise.all([
+        device.popErrorScope(),
+        device.popErrorScope(),
+        device.popErrorScope(),
+      ]);
+    }
 
-  device.queue.copyExternalImageToTexture(
-    { source: bitmap, flipY: false },
-    { texture },
-    [w, h],
-  );
+    const error = errors.find((error) => error !== null);
+    if (error) throw new Error(error.message);
 
-  bitmap.close();
-
-  return { texture, ratio: w / h };
+    // Use the original ratio for cover UVs, including after pixel rounding.
+    return { texture, ratio: scale < 1 ? naturalWidth / naturalHeight : width / height };
+  } catch (error) {
+    texture?.destroy();
+    throw error;
+  } finally {
+    bitmap.close();
+  }
 }
 
 export function gpuCreateEmptyTexture(device: GPUDevice, width = 1, height = 1): GPUTexture {
