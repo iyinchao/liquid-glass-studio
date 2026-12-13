@@ -61,6 +61,29 @@ struct Uniforms {
 #include './lib/sdf.wgsl'
 #include './lib/math.wgsl'
 
+// Match the primitive weights of the smooth union.
+fn circleBlendWeight(distances: vec2f) -> f32 {
+  if (u.u_showShape1 != 1) { return 0.0; }
+  if (u.u_mergeRate > 0.0) {
+    return clamp(0.5 + 0.5 * (distances.y - distances.x) / u.u_mergeRate, 0.0, 1.0);
+  }
+  return step(distances.x, distances.y);
+}
+
+fn refractionProfileWidth(distances: vec2f) -> f32 {
+  // Let the displacement reach zero before opposing normals meet in a thin rectangle.
+  let inradius = 0.5 * min(u.u_shapeWidth, u.u_shapeHeight);
+  if (inradius >= u.u_refThickness) { return u.u_refThickness; }
+  return mix(inradius, u.u_refThickness, circleBlendWeight(distances));
+}
+
+fn refractionEdgeFactor(depth: f32, width: f32) -> f32 {
+  let ratio = max(1.0 - depth / width, 0.0);
+  let thetaI = safeAsin(pow(ratio, 2.0));
+  let thetaT = safeAsin(1.0 / u.u_refFactor * sin(thetaI));
+  return -tan(thetaT - thetaI);
+}
+
 fn getNormal(p1: vec2f, p2: vec2f, p: vec2f) -> vec2f {
   // dFdx(gl_FragCoord.x) = 1.0 on a fullscreen quad, so eps = 1.0
   let h = vec2f(1.0, 1.0);
@@ -164,12 +187,7 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
   var rimShade = 0.0;
   if (u.u_contourCount > 1 && u.u_darkEdgeWidth > 0.0 && u.u_darkEdgeFactor > 0.0 &&
       abs(merged) / (sdfGradient * u.u_dpr) < u.u_darkEdgeWidth + edgeSoftness + 2.0 / u.u_dpr) {
-    // Use the same smooth-union weight as the silhouette.
-    var h = step(distances.x, distances.y);
-    if (u.u_mergeRate > 0.0) {
-      h = clamp(0.5 + 0.5 * (distances.y - distances.x) / u.u_mergeRate, 0.0, 1.0);
-    }
-    if (u.u_showShape1 != 1) { h = 0.0; }
+    let h = circleBlendWeight(distances);
     let localCircle = (pixel - u.u_resolution * 0.5) / u.u_dpr;
     let circlePhase = doublePhase(localCircle, dot(localCircle, localCircle));
     let rectanglePhase = rectangleContourPhase((pixel - u.u_mouseSpring) / u.u_dpr);
@@ -210,19 +228,12 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
   if (merged < 0.005) {
     let nmerged = -1.0 * (merged * u_resolution1x.y);
 
-    // calculate refraction edge factor
-    let x_R_ratio = 1.0 - nmerged / u.u_refThickness;
-    let thetaI = safeAsin(pow(x_R_ratio, 2.0));
-    let thetaT = safeAsin(1.0 / u.u_refFactor * sin(thetaI));
-    var edgeFactor = -1.0 * tan(thetaT - thetaI);
-    if (nmerged >= u.u_refThickness) {
-      edgeFactor = 0.0;
-    }
-
-    if (edgeFactor <= 0.0) {
+    // Keep the material band for blur and lighting even when displacement vanishes early.
+    if (nmerged >= u.u_refThickness || u.u_refFactor <= 1.0) {
       outColor = textureSampleLevel(u_blurredBg, u_sampler, v_uv, 0.0);
       outColor = mix(outColor, vec4f(u.u_tint.r, u.u_tint.g, u.u_tint.b, 1.0), u.u_tint.a * 0.8);
     } else {
+      let edgeFactor = refractionEdgeFactor(nmerged, refractionProfileWidth(distances));
       let edgeH = nmerged / u.u_refThickness;
       let normal = getNormal(p1, p2, pixel);
 
