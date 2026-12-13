@@ -439,9 +439,10 @@ function App() {
     const onPointerMove = (e: PointerEvent) => {
       const ci = stateRef.current.canvasInfo;
       if (!ci) return;
+      // Keep the pointer and spring in canvas-local CSS pixels.
       stateRef.current.canvasPointerPos = {
-        x: (e.clientX - stateRef.current.canvasPos.x) * ci.dpr,
-        y: (ci.height - (e.clientY - stateRef.current.canvasPos.y)) * ci.dpr,
+        x: e.clientX - stateRef.current.canvasPos.x,
+        y: ci.height - (e.clientY - stateRef.current.canvasPos.y),
       };
       if (stateRef.current.controls.followMouse) {
         stateRef.current.mouseSpring.start(stateRef.current.canvasPointerPos);
@@ -665,8 +666,11 @@ function App() {
         u_dpr: canvasInfo.dpr,
         u_blurWeights: stateRef.current.blurWeights,
         u_blurRadius: stateRef.current.controls.blurRadius,
-        u_mouse: [stateRef.current.canvasPointerPos.x, stateRef.current.canvasPointerPos.y],
-        u_mouseSpring: [mouseSpring.x, mouseSpring.y],
+        u_mouse: [
+          stateRef.current.canvasPointerPos.x * canvasInfo.dpr,
+          stateRef.current.canvasPointerPos.y * canvasInfo.dpr,
+        ],
+        u_mouseSpring: [mouseSpring.x * canvasInfo.dpr, mouseSpring.y * canvasInfo.dpr],
         u_shapeWidth: shapeSizeSpring.x,
         u_shapeHeight: shapeSizeSpring.y,
         u_shapeRadius:
