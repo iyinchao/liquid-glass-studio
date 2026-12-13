@@ -18,7 +18,6 @@ import type { IMultiPassRenderer, ITextureHandle } from './utils/RendererInterfa
 import {
   GPUMultiPassRenderer,
   gpuLoadTextureFromURL,
-  gpuCreateEmptyTexture,
   gpuUpdateVideoTexture,
 } from './utils/GPUUtils';
 import { detectWebGPU, type WebGPUDetectResult } from './utils/gpuDetect';
@@ -95,7 +94,6 @@ function App() {
       /* eslint-disable react-hooks/rules-of-hooks */
       bgType: ({ value, setValue }) => {
         const [customFileType, setCustomFileType] = useState<null | 'image' | 'video'>(null);
-        const [customFile, setCustomFile] = useState<null | File>(null);
         const [customFileUrl, setCustomFileUrl] = useState<null | string>(null);
         const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -153,6 +151,8 @@ function App() {
                   {mediaUrl &&
                     (mediaType === 'video' ? (
                       <video
+                        key={mediaUrl}
+                        src={mediaUrl}
                         playsInline
                         muted={true}
                         loop
@@ -164,9 +164,7 @@ function App() {
                             stateRef.current.bgVideoEls.delete(v);
                           }
                         }}
-                      >
-                        <source src={mediaUrl}></source>
-                      </video>
+                      />
                     ) : mediaType === 'image' ? (
                       <img src={mediaUrl} className={styles.bgSelectItemImg} />
                     ) : null)}
@@ -178,26 +176,20 @@ function App() {
                         ref={fileInputRef}
                         multiple={false}
                         onChange={(e) => {
-                          if (!e.target.files?.[0]) {
-                            return;
-                          }
-                          setCustomFile(e.target.files[0]);
+                          const file = e.currentTarget.files?.[0];
+                          if (!file) return;
+
+                          e.currentTarget.value = '';
                           if (customFileUrl) {
                             URL.revokeObjectURL(customFileUrl);
                           }
-                          const newUrl = URL.createObjectURL(e.target.files[0]);
+                          const newUrl = URL.createObjectURL(file);
                           setCustomFileUrl(newUrl);
-                          const fileType = e.target.files[0].type.startsWith('image/')
-                            ? 'image'
-                            : 'video';
+                          const fileType = file.type.startsWith('image/') ? 'image' : 'video';
                           setCustomFileType(fileType);
                           setValue(v);
                           stateRef.current.bgTextureUrl = newUrl;
-                          if (fileType === 'video') {
-                            stateRef.current.bgTextureType = 'video';
-                          } else {
-                            stateRef.current.bgTextureType = 'image';
-                          }
+                          stateRef.current.bgTextureType = fileType;
                         }}
                       ></input>
                       <FileUploadOutlinedIcon />
@@ -387,8 +379,18 @@ function App() {
     canvasRef.current.height = canvasInfo.height * canvasInfo.dpr;
   }, [canvasInfo]);
 
-  // Sync rendererBackend to stateRef
-  stateRef.current.rendererBackend = rendererBackend;
+  const clearBackgroundTexture = useCallback((canvas: HTMLCanvasElement) => {
+    const state = stateRef.current;
+    if (state.bgTexture) {
+      if (state.rendererBackend === 'webgl') {
+        canvas.getContext('webgl2')?.deleteTexture(state.bgTexture as WebGLTexture);
+      } else {
+        (state.bgTexture as GPUTexture).destroy();
+      }
+      state.bgTexture = null;
+    }
+    state.bgTextureReady = false;
+  }, []);
 
   // Helper: create WebGL renderer
   const createWebGLRenderer = useCallback((canvasEl: HTMLCanvasElement) => {
@@ -414,25 +416,10 @@ function App() {
 
   // Effect: handle backend switch (and initial creation)
   // Depends on canvasKey so it re-runs after React remounts the <canvas>
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!canvasRef.current) return;
 
-    // Dispose old renderer
-    if (stateRef.current.activeRenderer) {
-      stateRef.current.activeRenderer.dispose();
-      stateRef.current.activeRenderer = null;
-    }
-
-    // Clear old texture (it's tied to old context)
-    stateRef.current.bgTexture = null;
-    stateRef.current.bgTextureReady = false;
-    // Force the render loop to re-detect bgTextureUrl change and reload the texture.
-    // Save and restore via a microtask so the render loop sees a null→url transition.
-    const savedBgTextureUrl = stateRef.current.bgTextureUrl;
-    const savedBgTextureType = stateRef.current.bgTextureType;
-    stateRef.current.bgTextureUrl = null;
-    stateRef.current.bgTextureType = null;
-
+    const state = stateRef.current;
     const canvasEl = canvasRef.current;
 
     // Attach pointer listener on the (possibly new) canvas
@@ -450,72 +437,70 @@ function App() {
     canvasEl.addEventListener('pointermove', onPointerMove);
 
     if (rendererBackend === 'webgpu' && webgpuDetect?.supported && webgpuDetect.device) {
-      stateRef.current.gpuDevice = webgpuDetect.device;
       try {
-        const renderer = createWebGPURenderer(canvasEl, webgpuDetect.device);
-        stateRef.current.activeRenderer = renderer;
+        state.activeRenderer = createWebGPURenderer(canvasEl, webgpuDetect.device);
+        state.gpuDevice = webgpuDetect.device;
       } catch (e) {
         console.error('Failed to create WebGPU renderer, falling back to WebGL:', e);
-        const renderer = createWebGLRenderer(canvasEl);
-        stateRef.current.activeRenderer = renderer;
+        state.activeRenderer = createWebGLRenderer(canvasEl);
       }
     } else {
-      stateRef.current.gpuDevice = null;
-      const renderer = createWebGLRenderer(canvasEl);
-      stateRef.current.activeRenderer = renderer;
+      state.activeRenderer = createWebGLRenderer(canvasEl);
     }
+    state.rendererBackend = state.gpuDevice ? 'webgpu' : 'webgl';
 
     // The new canvas (from key change) starts at default 300x150.
     // Apply current canvasInfo dimensions and force a renderer resize.
     const ci = stateRef.current.canvasInfo;
     canvasEl.width = ci.width * ci.dpr;
     canvasEl.height = ci.height * ci.dpr;
-    if (stateRef.current.activeRenderer) {
+    if (state.activeRenderer) {
       const w = ci.width * ci.dpr;
       const h = ci.height * ci.dpr;
-      if (stateRef.current.rendererBackend === 'webgl') {
+      if (state.rendererBackend === 'webgl') {
         const gl = canvasEl.getContext('webgl2');
         gl?.viewport(0, 0, Math.round(w), Math.round(h));
       }
-      stateRef.current.activeRenderer.resize(w, h);
-      stateRef.current.activeRenderer.setUniform('u_resolution', [w, h]);
+      state.activeRenderer.resize(w, h);
+      state.activeRenderer.setUniform('u_resolution', [w, h]);
     }
-
-    // Restore the background texture URL so the render loop detects the
-    // null→url transition on the next frame and reloads the texture.
-    requestAnimationFrame(() => {
-      stateRef.current.bgTextureUrl = savedBgTextureUrl;
-      stateRef.current.bgTextureType = savedBgTextureType;
-    });
 
     return () => {
       canvasEl.removeEventListener('pointermove', onPointerMove);
+      clearBackgroundTexture(canvasEl);
+      state.activeRenderer?.dispose();
+      state.activeRenderer = null;
+      state.gpuDevice = null;
     };
-  }, [rendererBackend, canvasKey, webgpuDetect, createWebGLRenderer, createWebGPURenderer]);
+  }, [rendererBackend, canvasKey, webgpuDetect, createWebGLRenderer, createWebGPURenderer, clearBackgroundTexture]);
 
   useEffect(() => {
     let raf: number | null = null;
     const lastState = {
       canvasInfo: null as typeof canvasInfo | null,
-      controls: null as typeof controls | null,
+      renderer: null as IMultiPassRenderer | null,
       bgTextureType: null as typeof stateRef.current.bgTextureType,
       bgTextureUrl: null as typeof stateRef.current.bgTextureUrl,
+      video: null as HTMLVideoElement | null,
     };
     let contourKey = '';
     let corners = buildSmoothCorners({ width: 200, height: 200, radius: 80, smoothing: 1 });
     let contour = { points: new Float32Array(MAX_CONTOUR_POINTS * 4), count: 0 };
+    let pendingVideoFrame: Promise<ImageBitmap> | null = null;
     const render = () => {
       raf = requestAnimationFrame(render);
 
-      const renderer = stateRef.current.activeRenderer;
+      const state = stateRef.current;
+      const renderer = state.activeRenderer;
       if (!renderer) return;
 
       const canvasEl = canvasRef.current;
       if (!canvasEl) return;
 
-      const backend = stateRef.current.rendererBackend;
-      const canvasInfo = stateRef.current.canvasInfo;
-      const textureUrl = stateRef.current.bgTextureUrl;
+      const backend = state.rendererBackend;
+      const canvasInfo = state.canvasInfo;
+      const textureUrl = state.bgTextureUrl;
+      const rendererChanged = renderer !== lastState.renderer;
 
       if (
         !lastState.canvasInfo ||
@@ -534,89 +519,108 @@ function App() {
       }
 
       // Texture management
-      if (textureUrl !== lastState.bgTextureUrl) {
-        if (lastState.bgTextureType === 'video') {
-          if (lastState.controls?.bgType !== undefined) {
-            stateRef.current.bgVideoEls.get(lastState.controls.bgType)?.pause();
-          }
+      if (rendererChanged || textureUrl !== lastState.bgTextureUrl) {
+        if (!textureUrl || lastState.bgTextureType === 'video' || state.bgTextureType === 'video') {
+          clearBackgroundTexture(canvasEl);
         }
-        if (!textureUrl) {
-          if (stateRef.current.bgTexture) {
-            if (backend === 'webgl') {
-              const gl = canvasEl.getContext('webgl2');
-              gl?.deleteTexture(stateRef.current.bgTexture as WebGLTexture);
-            } else {
-              (stateRef.current.bgTexture as GPUTexture)?.destroy();
-            }
-            stateRef.current.bgTexture = null;
-            stateRef.current.bgTextureType = null;
-          }
-        } else {
+        if (textureUrl) {
           if (stateRef.current.bgTextureType === 'image') {
-            const rafId = requestAnimationFrame(() => { stateRef.current.bgTextureReady = false; });
+            const isCurrentImage = () =>
+              state.activeRenderer === renderer && state.bgTextureUrl === textureUrl;
+            const rafId = requestAnimationFrame(() => {
+              if (isCurrentImage()) state.bgTextureReady = false;
+            });
             if (backend === 'webgl') {
               const gl = canvasEl.getContext('webgl2');
               if (gl) {
                 loadTextureFromURL(gl, textureUrl).then(({ texture, ratio }) => {
-                  if (stateRef.current.bgTextureUrl === textureUrl) {
+                  if (isCurrentImage()) {
                     cancelAnimationFrame(rafId);
                     stateRef.current.bgTexture = texture;
                     stateRef.current.bgTextureRatio = ratio;
                     stateRef.current.bgTextureReady = true;
+                  } else {
+                    gl.deleteTexture(texture);
                   }
                 });
               }
             } else if (stateRef.current.gpuDevice) {
               gpuLoadTextureFromURL(stateRef.current.gpuDevice, textureUrl).then(({ texture, ratio }) => {
-                if (stateRef.current.bgTextureUrl === textureUrl) {
+                if (isCurrentImage()) {
                   cancelAnimationFrame(rafId);
                   stateRef.current.bgTexture = texture;
                   stateRef.current.bgTextureRatio = ratio;
                   stateRef.current.bgTextureReady = true;
+                } else {
+                  texture.destroy();
                 }
               });
             }
-          } else if (stateRef.current.bgTextureType === 'video') {
-            stateRef.current.bgTextureReady = false;
-            if (backend === 'webgl') {
-              const gl = canvasEl.getContext('webgl2');
-              if (gl) {
-                stateRef.current.bgTexture = createEmptyTexture(gl);
-              }
-            } else if (stateRef.current.gpuDevice) {
-              stateRef.current.bgTexture = gpuCreateEmptyTexture(stateRef.current.gpuDevice);
-            }
-            stateRef.current.bgVideoEls.get(stateRef.current.controls.bgType)?.play();
           }
         }
       }
-      lastState.controls = stateRef.current.controls;
-      lastState.bgTextureType = stateRef.current.bgTextureType;
+      lastState.renderer = renderer;
+      lastState.bgTextureType = state.bgTextureType;
       lastState.canvasInfo = canvasInfo;
-      lastState.bgTextureUrl = stateRef.current.bgTextureUrl;
+      lastState.bgTextureUrl = textureUrl;
 
       // Video texture update
-      if (stateRef.current.bgTextureType === 'video') {
-        const videoEl = stateRef.current.bgVideoEls.get(stateRef.current.controls.bgType);
-        if (stateRef.current.bgTexture && videoEl) {
-          if (backend === 'webgl') {
-            const gl = canvasEl.getContext('webgl2');
-            if (gl) {
-              const info = updateVideoTexture(gl, stateRef.current.bgTexture as WebGLTexture, videoEl);
-              if (info) {
-                stateRef.current.bgTextureRatio = info.ratio;
-                stateRef.current.bgTextureReady = true;
-              }
-            }
-          } else if (stateRef.current.gpuDevice) {
-            gpuUpdateVideoTexture(stateRef.current.gpuDevice, stateRef.current.bgTexture as GPUTexture, videoEl).then((info) => {
-              if (info) {
-                stateRef.current.bgTexture = info.texture;
-                stateRef.current.bgTextureRatio = info.ratio;
-                stateRef.current.bgTextureReady = true;
-              }
-            });
+      const selectedVideo = state.bgVideoEls.get(state.controls.bgType);
+      const video = state.bgTextureType === 'video' && selectedVideo?.getAttribute('src') === textureUrl
+        ? selectedVideo
+        : null;
+      if (rendererChanged || video !== lastState.video) {
+        pendingVideoFrame = null;
+      }
+      if (video !== lastState.video) {
+        lastState.video?.pause();
+        lastState.video = video;
+        video?.play().catch((error) => {
+          if (error.name !== 'AbortError') {
+            console.warn('Failed to play background video:', error);
           }
+        });
+      }
+
+      if (video && video.currentSrc === video.src && video.readyState >= video.HAVE_CURRENT_DATA) {
+        if (backend === 'webgl') {
+          const gl = canvasEl.getContext('webgl2');
+          if (gl) {
+            state.bgTexture ??= createEmptyTexture(gl);
+            const info = updateVideoTexture(gl, state.bgTexture as WebGLTexture, video);
+            if (info) {
+              state.bgTextureRatio = info.ratio;
+              state.bgTextureReady = true;
+            }
+          }
+        } else if (state.gpuDevice && !pendingVideoFrame) {
+          const device = state.gpuDevice;
+          const frame = createImageBitmap(video);
+          pendingVideoFrame = frame;
+          frame.then((bitmap) => {
+            try {
+              if (
+                pendingVideoFrame === frame &&
+                state.activeRenderer === renderer &&
+                state.bgTextureUrl === textureUrl &&
+                state.bgTextureType === 'video' &&
+                state.bgVideoEls.get(state.controls.bgType) === video
+              ) {
+                const info = gpuUpdateVideoTexture(device, state.bgTexture as GPUTexture | null, bitmap);
+                state.bgTexture = info.texture;
+                state.bgTextureRatio = info.ratio;
+                state.bgTextureReady = true;
+              }
+            } finally {
+              bitmap.close();
+            }
+          }).catch((error) => {
+            console.warn('Failed to upload background video frame:', error);
+          }).finally(() => {
+            if (pendingVideoFrame === frame) {
+              pendingVideoFrame = null;
+            }
+          });
         }
       }
 
@@ -729,8 +733,10 @@ function App() {
       if (raf) {
         cancelAnimationFrame(raf);
       }
+      lastState.video?.pause();
+      pendingVideoFrame = null;
     };
-  }, []);
+  }, [clearBackgroundTexture]);
 
   return (
     <>
