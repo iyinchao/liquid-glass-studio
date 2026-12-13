@@ -636,7 +636,7 @@ export async function gpuLoadTextureFromURL(
   return { texture, ratio: w / h };
 }
 
-export function gpuCreateEmptyTexture(device: GPUDevice, width = 1, height = 1): GPUTexture {
+function gpuCreateEmptyTexture(device: GPUDevice, width: number, height: number): GPUTexture {
   return device.createTexture({
     size: [width, height],
     format: 'rgba8unorm',
@@ -644,40 +644,31 @@ export function gpuCreateEmptyTexture(device: GPUDevice, width = 1, height = 1):
   });
 }
 
-export async function gpuUpdateVideoTexture(
+export function gpuUpdateVideoTexture(
   device: GPUDevice,
-  texture: GPUTexture,
-  video: HTMLVideoElement,
-): Promise<{ ratio: number; texture: GPUTexture } | undefined> {
-  if (video.readyState < video.HAVE_CURRENT_DATA) return;
+  previousTexture: GPUTexture | null,
+  bitmap: ImageBitmap,
+): { ratio: number; texture: GPUTexture } {
+  const { width, height } = bitmap;
+  const texture = previousTexture?.width === width && previousTexture.height === height
+    ? previousTexture
+    : gpuCreateEmptyTexture(device, width, height);
 
-  let ratio = video.videoWidth / video.videoHeight;
-  if (isNaN(ratio)) ratio = 1;
-
-  // Recreate texture if video size changed
-  let oldTexture: GPUTexture | null = null;
-  if (texture.width !== video.videoWidth || texture.height !== video.videoHeight) {
-    oldTexture = texture;
-    texture = device.createTexture({
-      size: [video.videoWidth, video.videoHeight],
-      format: 'rgba8unorm',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
+  try {
+    device.queue.copyExternalImageToTexture(
+      { source: bitmap, flipY: false },
+      { texture },
+      [width, height],
+    );
+  } catch (error) {
+    if (texture !== previousTexture) {
+      texture.destroy();
+    }
+    throw error;
   }
 
-  // Use createImageBitmap to ensure consistent sRGB color handling (same as image path)
-  const bitmap = await createImageBitmap(video);
-  device.queue.copyExternalImageToTexture(
-    { source: bitmap, flipY: false },
-    { texture },
-    [bitmap.width, bitmap.height],
-  );
-  bitmap.close();
-
-  // Destroy old texture after the new one is ready and written to
-  if (oldTexture) {
-    oldTexture.destroy();
+  if (texture !== previousTexture) {
+    previousTexture?.destroy();
   }
-
-  return { ratio, texture };
+  return { ratio: width / height, texture };
 }
