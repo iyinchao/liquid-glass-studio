@@ -24,6 +24,8 @@ export type ITextureHandle = WebGLTexture | GPUTexture;
  * Both WebGL2 MultiPassRenderer and WebGPU GPUMultiPassRenderer implement this.
  */
 export interface IMultiPassRenderer {
+  readonly canvas: HTMLCanvasElement;
+  readonly renderLimits: { width: number; height: number };
   resize(width: number, height: number): void;
   setUniform(name: string, value: any): void;
   setUniforms(uniforms: Record<string, any>): void;
