@@ -62,6 +62,20 @@ import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
 import { useLevaControls } from './Controls';
 import { PresetControls } from './components/PresetControls/PresetControls';
 
+const backgroundOptions = [
+  { v: 11, media: '', loadTexture: true, type: 'custom' as const },
+  { v: 0, media: bgGrid, loadTexture: false },
+  { v: 1, media: bgBars, loadTexture: false },
+  { v: 2, media: bgHalf, loadTexture: false },
+  { v: 3, media: bgTahoeLightImg, loadTexture: true },
+  { v: 4, media: bgBuildings, loadTexture: true },
+  { v: 5, media: bgText, loadTexture: true },
+  { v: 6, media: bgTimcook, loadTexture: true },
+  { v: 7, media: bgUI, loadTexture: true },
+  { v: 8, media: bgVideoFish, loadTexture: true, type: 'video' as const },
+  { v: 9, media: bgVideo2, loadTexture: true, type: 'video' as const },
+  { v: 10, media: bgVideo3, loadTexture: true, type: 'video' as const },
+];
 
 function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -94,29 +108,29 @@ function App() {
     containerRender: {
       /* eslint-disable react-hooks/rules-of-hooks */
       bgType: ({ value, setValue }) => {
-        const [customFileType, setCustomFileType] = useState<null | 'image' | 'video'>(null);
-        const [customFile, setCustomFile] = useState<null | File>(null);
-        const [customFileUrl, setCustomFileUrl] = useState<null | string>(null);
+        const [customMedia, setCustomMedia] = useState<{ url: string; type: 'image' | 'video' } | null>(null);
         const fileInputRef = useRef<HTMLInputElement>(null);
+        const backgrounds = backgroundOptions.map(({ v, media, loadTexture, type }) => ({
+          v,
+          loadTexture,
+          type,
+          mediaType: type === 'custom' ? customMedia?.type : (type ?? 'image'),
+          mediaUrl: type === 'custom' ? customMedia?.url : media,
+        }));
+        const selectedTexture = backgrounds.find(({ v, loadTexture }) => v === value && loadTexture);
+        const textureUrl = selectedTexture?.mediaUrl ?? null;
+        const textureType = selectedTexture?.mediaType ?? null;
+
+        useLayoutEffect(() => {
+          const state = stateRef.current;
+          state.bgTextureUrl = textureUrl;
+          state.bgTextureType = textureType;
+          if (!textureUrl) state.bgTextureReady = false;
+        }, [textureUrl, textureType]);
 
         return (
           <div className={styles.bgSelect}>
-            {[
-              { v: 11, media: '', loadTexture: true, type: 'custom' as const },
-              { v: 0, media: bgGrid, loadTexture: false },
-              { v: 1, media: bgBars, loadTexture: false },
-              { v: 2, media: bgHalf, loadTexture: false },
-              { v: 3, media: bgTahoeLightImg, loadTexture: true },
-              { v: 4, media: bgBuildings, loadTexture: true },
-              { v: 5, media: bgText, loadTexture: true },
-              { v: 6, media: bgTimcook, loadTexture: true },
-              { v: 7, media: bgUI, loadTexture: true },
-              { v: 8, media: bgVideoFish, loadTexture: true, type: 'video' as const },
-              { v: 9, media: bgVideo2, loadTexture: true, type: 'video' as const },
-              { v: 10, media: bgVideo3, loadTexture: true, type: 'video' as const },
-            ].map(({ v, media, loadTexture, type }) => {
-              const mediaType = type === 'custom' ? customFileType : (type ?? 'image');
-              const mediaUrl = type === 'custom' ? customFileUrl : media;
+            {backgrounds.map(({ v, type, mediaType, mediaUrl }) => {
               return (
                 <div
                   className={clsx(
@@ -126,28 +140,12 @@ function App() {
                       [styles.bgSelectItemActive]: value === v,
                     },
                   )}
-                  // style={{ backgroundImage: !type ? `url(${media})` : '' }}
                   key={v}
                   onClick={() => {
-                    if (type === 'custom') {
-                      if (!mediaUrl) {
-                        fileInputRef.current?.click();
-                      } else if (value === v) {
-                        fileInputRef.current?.click();
-                      }
+                    if (type === 'custom' && (!mediaUrl || value === v)) {
+                      fileInputRef.current?.click();
                     }
                     setValue(v);
-                    if (loadTexture && mediaUrl) {
-                      stateRef.current.bgTextureUrl = mediaUrl;
-                      if (mediaType === 'video') {
-                        stateRef.current.bgTextureType = 'video';
-                      } else {
-                        stateRef.current.bgTextureType = 'image';
-                      }
-                    } else {
-                      stateRef.current.bgTextureUrl = null;
-                      stateRef.current.bgTextureReady = false;
-                    }
                   }}
                 >
                   {mediaUrl &&
@@ -178,26 +176,14 @@ function App() {
                         ref={fileInputRef}
                         multiple={false}
                         onChange={(e) => {
-                          if (!e.target.files?.[0]) {
-                            return;
-                          }
-                          setCustomFile(e.target.files[0]);
-                          if (customFileUrl) {
-                            URL.revokeObjectURL(customFileUrl);
-                          }
-                          const newUrl = URL.createObjectURL(e.target.files[0]);
-                          setCustomFileUrl(newUrl);
-                          const fileType = e.target.files[0].type.startsWith('image/')
-                            ? 'image'
-                            : 'video';
-                          setCustomFileType(fileType);
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (customMedia) URL.revokeObjectURL(customMedia.url);
+                          setCustomMedia({
+                            url: URL.createObjectURL(file),
+                            type: file.type.startsWith('image/') ? 'image' : 'video',
+                          });
                           setValue(v);
-                          stateRef.current.bgTextureUrl = newUrl;
-                          if (fileType === 'video') {
-                            stateRef.current.bgTextureType = 'video';
-                          } else {
-                            stateRef.current.bgTextureType = 'image';
-                          }
                         }}
                       ></input>
                       <FileUploadOutlinedIcon />
