@@ -676,6 +676,9 @@ function App() {
         u_mergeRate: controls.mergeRate,
         u_glareAngle: (controls.glareAngle * Math.PI) / 180,
         u_showShape1: controls.showShape1 ? 1 : 0,
+        u_shadowExpand: controls.shadowExpand,
+        u_shadowFactor: controls.shadowFactor / 100,
+        u_shadowPosition: [-controls.shadowPosition.x, -controls.shadowPosition.y],
       });
 
       renderer.render({
@@ -687,9 +690,6 @@ function App() {
               ? stateRef.current.bgTextureRatio
               : undefined,
           u_bgTextureReady: stateRef.current.bgTextureReady ? 1 : 0,
-          u_shadowExpand: controls.shadowExpand,
-          u_shadowFactor: controls.shadowFactor / 100,
-          u_shadowPosition: [-controls.shadowPosition.x, -controls.shadowPosition.y],
         },
         mainPass: {
           u_tint: [

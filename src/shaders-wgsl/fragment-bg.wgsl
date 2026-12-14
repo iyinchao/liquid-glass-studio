@@ -72,8 +72,6 @@ fn halfColor(uv: vec2f) -> f32 {
   }
 }
 
-#include './lib/sdf.wgsl'
-
 fn getCoverUV(uv_in: vec2f, canvasAspect: f32, textureAspect: f32) -> vec2f {
   var uv = uv_in;
   if (canvasAspect > textureAspect) {
@@ -88,7 +86,6 @@ fn getCoverUV(uv_in: vec2f, canvasAspect: f32, textureAspect: f32) -> vec2f {
 
 @fragment
 fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @location(0) vec4f {
-  let u_resolution1x = u.u_resolution / u.u_dpr;
   var bgColor = vec3f(1.0);
 
   // frag_coord.y is top-down in WebGPU; flip to get GLSL-style bottom-up pixel coords
@@ -118,11 +115,5 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
     }
   }
 
-  // shadow — uses pixel (GLSL-style bottom-up coords) for SDF
-  let p1 = (vec2f(0.0) - u.u_resolution * 0.5 + vec2f(u.u_shadowPosition.x * u.u_dpr, u.u_shadowPosition.y * u.u_dpr)) / u.u_resolution.y;
-  let p2 = (vec2f(0.0) - u.u_mouseSpring + vec2f(u.u_shadowPosition.x * u.u_dpr, u.u_shadowPosition.y * u.u_dpr)) / u.u_resolution.y;
-  let merged = mainSDF(p1, p2, pixel);
-  let shadow = exp(-1.0 / u.u_shadowExpand * abs(merged) * u_resolution1x.y) * 0.6 * u.u_shadowFactor;
-
-  return vec4f(bgColor - vec3f(shadow), 1.0);
+  return vec4f(bgColor, 1.0);
 }

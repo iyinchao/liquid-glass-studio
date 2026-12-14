@@ -139,6 +139,20 @@ fn doublePhase(v: vec2f, denominator: f32) -> vec2f {
   return vec2f(v.x * v.x - v.y * v.y, 2.0 * v.x * v.y) / max(denominator, 1e-12);
 }
 
+fn applyBackdropShadow(bgRgb: vec3f, pixel: vec2f, u_resolution1x: vec2f) -> vec3f {
+  if (u.u_shadowFactor <= 0.0) { return bgRgb; }
+  let sp1 =
+    (vec2f(0.0) - u.u_resolution * 0.5 + u.u_shadowPosition * u.u_dpr) / u.u_resolution.y;
+  let sp2 =
+    (vec2f(0.0) - u.u_mouseSpring + u.u_shadowPosition * u.u_dpr) / u.u_resolution.y;
+  let shadowMerged = mainSDF(sp1, sp2, pixel);
+  let shadow =
+    exp(-1.0 / u.u_shadowExpand * max(shadowMerged, 0.0) * u_resolution1x.y) *
+    0.6 *
+    u.u_shadowFactor;
+  return max(bgRgb - vec3f(shadow), vec3f(0.0));
+}
+
 @fragment
 fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @location(0) vec4f {
   let u_resolution1x = u.u_resolution / u.u_dpr;
@@ -309,15 +323,24 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
         glareWeight
       );
     }
+    // The transparent angular plateau reproduces the original highlight exactly.
+    outColor = vec4f(outColor.rgb * (1.0 - darkEdgeOpacity), outColor.a);
+
+    // Share the silhouette coverage with the bright rim, including its antialiasing fringe.
+    let outsideAlpha = smoothstep(-0.001, 0.001, merged);
+    if (outsideAlpha > 0.0) {
+      let bgWithShadow = vec4f(
+        applyBackdropShadow(textureSampleLevel(u_bg, u_sampler, v_uv, 0.0).rgb, pixel, u_resolution1x),
+        1.0
+      );
+      outColor = mix(outColor, bgWithShadow, outsideAlpha);
+    }
   } else {
-    outColor = textureSampleLevel(u_bg, u_sampler, v_uv, 0.0);
+    outColor = vec4f(
+      applyBackdropShadow(textureSampleLevel(u_bg, u_sampler, v_uv, 0.0).rgb, pixel, u_resolution1x),
+      1.0
+    );
   }
-
-  // The transparent angular plateau reproduces the original highlight exactly.
-  outColor = vec4f(outColor.rgb * (1.0 - darkEdgeOpacity), outColor.a);
-
-  // Share the silhouette coverage with the bright rim, including its antialiasing fringe.
-  outColor = mix(outColor, textureSampleLevel(u_bg, u_sampler, v_uv, 0.0), smoothstep(-0.001, 0.001, merged));
 
   return outColor;
 }
