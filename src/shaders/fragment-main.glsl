@@ -176,6 +176,7 @@ void main() {
   // Normalize the SDF gradient so the border stays in CSS pixels, including at merged corners.
   vec2 sdfGradientVector = vec2(dFdx(merged), dFdy(merged));
   float sdfGradient = max(length(sdfGradientVector), 0.000001);
+  float silhouetteAA = 0.75 * sdfGradient;
   float insideDistance = max(-merged / (sdfGradient * u_dpr), 0.0);
   float edgeSoftness = max(u_darkEdgeSoftness, 0.5 / u_dpr);
   float rimShade = 0.0;
@@ -517,7 +518,7 @@ void main() {
       outColor = texture(u_bg, v_uv);
     }
   } else if (STEP <= 9) {
-    if (merged < 0.005) {
+    if (merged < max(0.005, silhouetteAA * 2.0)) {
       float nmerged = -1.0 * (merged * u_resolution1x.y);
 
       // calculate refraction edge factor:
@@ -637,7 +638,7 @@ void main() {
     outColor.rgb *= 1.0 - darkEdgeOpacity;
 
     // Share the silhouette coverage with the bright rim, including its antialiasing fringe.
-    outColor = mix(outColor, texture(u_bg, v_uv), smoothstep(-0.001, 0.001, merged));
+    outColor = mix(outColor, texture(u_bg, v_uv), smoothstep(-silhouetteAA, silhouetteAA, merged));
 
   }
 
