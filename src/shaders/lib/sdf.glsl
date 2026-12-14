@@ -139,7 +139,14 @@ vec2 shapeDistances(vec2 p1, vec2 p2, vec2 p) {
   return vec2(d1, d2);
 }
 
+const float MERGE_REFERENCE_HEIGHT = 600.0;
+
+// Keep the smooth-union fillet fixed in CSS pixels across canvas heights and DPRs.
+float effectiveMergeRate() {
+  return u_mergeRate * MERGE_REFERENCE_HEIGHT * u_dpr / u_resolution.y;
+}
+
 float mainSDF(vec2 p1, vec2 p2, vec2 p) {
   vec2 distances = shapeDistances(p1, p2, p);
-  return smin(distances.x, distances.y, u_mergeRate);
+  return smin(distances.x, distances.y, effectiveMergeRate());
 }
