@@ -94,8 +94,10 @@ void main() {
     } else {
       vec2 uv = getCoverUV(v_uv, u_resolution.x / u_resolution.y, u_bgTextureRatio);
 
-      // 不需要判断越界，CLAMP_TO_EDGE 会自动处理
-      bgColor = texture(u_bgTexture, uv).rgb;
+      // Composite premultiplied texture over the transparency checkerboard backdrop.
+      vec4 texel = texture(u_bgTexture, uv);
+      vec3 checker = vec3(1.0 - chessboard(gl_FragCoord.xy / u_dpr, 20.0, 2) / 4.0);
+      bgColor = texel.rgb + checker * (1.0 - texel.a);
     }
   }
 

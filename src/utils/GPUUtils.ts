@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { IMultiPassRenderer, RenderPassConfig } from './RendererInterface';
+import { loadImageSource } from './imageUtils';
 
 // ---- GPU Framebuffer ----
 
@@ -605,17 +606,10 @@ export async function gpuLoadTextureFromURL(
   device: GPUDevice,
   url: string,
 ): Promise<{ texture: GPUTexture; ratio: number }> {
-  // Load via Image element first — this handles SVG and all browser-supported
+  // Load via Image/SVG helper first — handles viewBox-only SVGs and all browser-supported
   // image formats, matching WebGL's loadTextureFromURL behavior.
-  const img = new Image();
-  img.crossOrigin = '';
-  await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve();
-    img.onerror = reject;
-    img.src = url;
-  });
-
-  const bitmap = await createImageBitmap(img);
+  const { source, ratio } = await loadImageSource(url);
+  const bitmap = await createImageBitmap(source, { premultiplyAlpha: 'premultiply' });
   const w = bitmap.width;
   const h = bitmap.height;
 
@@ -627,13 +621,13 @@ export async function gpuLoadTextureFromURL(
 
   device.queue.copyExternalImageToTexture(
     { source: bitmap, flipY: false },
-    { texture },
+    { texture, premultipliedAlpha: true },
     [w, h],
   );
 
   bitmap.close();
 
-  return { texture, ratio: w / h };
+  return { texture, ratio };
 }
 
 export function gpuCreateEmptyTexture(device: GPUDevice, width = 1, height = 1): GPUTexture {
