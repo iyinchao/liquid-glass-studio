@@ -43,7 +43,7 @@ struct Uniforms {
   u_darkEdgeRange: f32,
   u_contourCount: i32,
   u_darkEdgeLighting: f32,
-  _contourPad: i32,
+  u_step: i32,
   u_cornerHorizontal: vec4f,
   u_cornerVertical: vec4f,
 };
