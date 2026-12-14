@@ -235,6 +235,21 @@ export class ShaderProgram {
   }
 }
 
+interface ColorAttachmentFormat {
+  internalFormat: number;
+  type: number;
+}
+
+function selectColorAttachmentFormat(gl: GL): ColorAttachmentFormat {
+  if (
+    gl.getExtension("EXT_color_buffer_float") ||
+    gl.getExtension("EXT_color_buffer_half_float")
+  ) {
+    return { internalFormat: gl.RGBA16F, type: gl.HALF_FLOAT };
+  }
+  return { internalFormat: gl.RGBA8, type: gl.UNSIGNED_BYTE };
+}
+
 // 帧缓冲区类
 export class FrameBuffer {
   private gl: GL;
@@ -243,11 +258,13 @@ export class FrameBuffer {
   private depthTexture: WebGLTexture;
   private width: number;
   private height: number;
+  private colorFormat: ColorAttachmentFormat;
 
-  constructor(gl: GL, width: number, height: number) {
+  constructor(gl: GL, width: number, height: number, colorFormat?: ColorAttachmentFormat) {
     this.gl = gl;
     this.width = width;
     this.height = height;
+    this.colorFormat = colorFormat ?? selectColorAttachmentFormat(gl);
 
     // 创建FBO和附件
     const { fbo, texture, depthTexture } = this.createFramebuffer();
@@ -271,12 +288,12 @@ export class FrameBuffer {
     gl.texImage2D(
       gl.TEXTURE_2D,
       0,
-      gl.RGBA16F,
+      this.colorFormat.internalFormat,
       this.width,
       this.height,
       0,
       gl.RGBA,
-      gl.FLOAT,
+      this.colorFormat.type,
       null
     );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -316,8 +333,24 @@ export class FrameBuffer {
       0
     );
 
-    // 检查FBO状态
-    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    // 检查FBO状态；若半浮点附件在当前驱动不完整，回退至 RGBA8
+    let status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    if (status !== gl.FRAMEBUFFER_COMPLETE && this.colorFormat.internalFormat !== gl.RGBA8) {
+      this.colorFormat = { internalFormat: gl.RGBA8, type: gl.UNSIGNED_BYTE };
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        this.colorFormat.internalFormat,
+        this.width,
+        this.height,
+        0,
+        gl.RGBA,
+        this.colorFormat.type,
+        null
+      );
+      status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    }
     if (status !== gl.FRAMEBUFFER_COMPLETE) {
       throw new Error(`Framebuffer is incomplete: ${status}`);
     }
@@ -354,12 +387,12 @@ export class FrameBuffer {
     this.gl.texImage2D(
       this.gl.TEXTURE_2D,
       0,
-      this.gl.RGBA16F,
+      this.colorFormat.internalFormat,
       width,
       height,
       0,
       this.gl.RGBA,
-      this.gl.FLOAT,
+      this.colorFormat.type,
       null
     );
 
@@ -398,13 +431,14 @@ export class RenderPass {
   constructor(
     gl: GL,
     shaderSource: ShaderSource,
-    outputToScreen: boolean = false
+    outputToScreen: boolean = false,
+    colorFormat?: ColorAttachmentFormat
   ) {
     this.gl = gl;
     this.config = { name: "", shader: shaderSource };
     this.program = new ShaderProgram(gl, shaderSource);
     this.frameBuffer = !outputToScreen
-      ? new FrameBuffer(gl, gl.canvas.width, gl.canvas.height)
+      ? new FrameBuffer(gl, gl.canvas.width, gl.canvas.height, colorFormat)
       : null;
     this.vao = this.createVAO();
   }
@@ -519,15 +553,14 @@ export class MultiPassRenderer {
     const gl = canvas.getContext("webgl2");
     if (!gl) throw new Error("WebGL 2 not supported");
 
-    // 检查浮点纹理扩展
-    const ext = gl.getExtension("EXT_color_buffer_float");
-    if (!ext) throw new Error("EXT_color_buffer_float not supported");
+    // Prefer RGBA16F when half-float/float color buffers are supported; otherwise fall back to RGBA8.
+    const colorFormat = selectColorAttachmentFormat(gl);
 
     this.gl = gl;
 
     const passesArray: typeof this.passesArray = []
     for (const [index, cfg] of configs.entries()) {
-      const pass = new RenderPass(gl, cfg.shader, cfg.outputToScreen);
+      const pass = new RenderPass(gl, cfg.shader, cfg.outputToScreen, colorFormat);
       pass.setConfig(cfg);
       this.passes.set(cfg.name, pass);
       passesArray[index] = pass;
