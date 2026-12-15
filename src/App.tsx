@@ -62,6 +62,20 @@ import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
 import { useLevaControls } from './Controls';
 import { PresetControls } from './components/PresetControls/PresetControls';
 
+const backgroundOptions = [
+  { v: 11, media: '', loadTexture: true, type: 'custom' as const },
+  { v: 0, media: bgGrid, loadTexture: false },
+  { v: 1, media: bgBars, loadTexture: false },
+  { v: 2, media: bgHalf, loadTexture: false },
+  { v: 3, media: bgTahoeLightImg, loadTexture: true },
+  { v: 4, media: bgBuildings, loadTexture: true },
+  { v: 5, media: bgText, loadTexture: true },
+  { v: 6, media: bgTimcook, loadTexture: true },
+  { v: 7, media: bgUI, loadTexture: true },
+  { v: 8, media: bgVideoFish, loadTexture: true, type: 'video' as const },
+  { v: 9, media: bgVideo2, loadTexture: true, type: 'video' as const },
+  { v: 10, media: bgVideo3, loadTexture: true, type: 'video' as const },
+];
 
 function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -77,10 +91,108 @@ function App() {
   // Incrementing key forces React to remount the <canvas>, giving us a fresh element
   // with no prior context (needed because WebGL/WebGPU contexts are mutually exclusive)
   const [canvasKey, setCanvasKey] = useState(0);
+  const [customMedia, setCustomMedia] = useState<{ url: string; type: 'image' | 'video' } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => () => {
+    if (customMedia) URL.revokeObjectURL(customMedia.url);
+  }, [customMedia]);
 
   useEffect(() => {
     detectWebGPU().then(setWebgpuDetect);
   }, []);
+
+  const renderBackground = useCallback(({ value, setValue }: {
+    value: number;
+    setValue: (v: number) => void;
+  }) => {
+    const backgrounds = backgroundOptions.map(({ v, media, loadTexture, type }) => ({
+      v,
+      loadTexture,
+      type,
+      mediaType: type === 'custom' ? customMedia?.type : (type ?? 'image'),
+      mediaUrl: type === 'custom' ? customMedia?.url : media,
+    }));
+
+    return (
+      <div className={styles.bgSelect}>
+        {backgrounds.map(({ v, type, mediaType, mediaUrl }) => {
+          return (
+            <div
+              className={clsx(
+                styles.bgSelectItem,
+                styles[`bgSelectItemType${capitalize(type ?? 'image')}`],
+                {
+                  [styles.bgSelectItemActive]: value === v,
+                },
+              )}
+              key={v}
+              onClick={() => {
+                if (type === 'custom' && (!mediaUrl || value === v)) {
+                  fileInputRef.current?.click();
+                }
+                setValue(v);
+              }}
+            >
+              {mediaUrl &&
+                (mediaType === 'video' ? (
+                  <video
+                    playsInline
+                    muted={true}
+                    loop
+                    className={styles.bgSelectItemVideo}
+                  >
+                    <source src={mediaUrl}></source>
+                  </video>
+                ) : mediaType === 'image' ? (
+                  <img src={mediaUrl} className={styles.bgSelectItemImg} />
+                ) : null)}
+              {type === 'custom' ? (
+                <>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    ref={fileInputRef}
+                    multiple={false}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      setCustomMedia({
+                        url: URL.createObjectURL(file),
+                        type: file.type.startsWith('image/') ? 'image' : 'video',
+                      });
+                      setValue(v);
+                    }}
+                  ></input>
+                  <FileUploadOutlinedIcon />
+                </>
+              ) : null}
+              <div
+                className={clsx(
+                  styles.bgSelectItemOverlay,
+                  styles[`bgSelectItemOverlay${capitalize(type ?? 'image')}`],
+                )}
+              >
+                {mediaType === 'video' && (
+                  <PlayCircleOutlinedIcon
+                    className={styles.bgSelectItemVideoIcon}
+                    style={{
+                      opacity: value !== v ? 1 : 0,
+                    }}
+                  />
+                )}
+                {type === 'custom' && (
+                  <div className={styles.bgSelectItemCustomIcon}>
+                    <FileUploadOutlinedIcon />
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }, [customMedia]);
 
   const { controls, lang, langName, levaGlobal, controlsAPI } = useLevaControls({
     rendererOptions: {
@@ -91,146 +203,7 @@ function App() {
         setCanvasKey((k) => k + 1);
       },
     },
-    containerRender: {
-      /* eslint-disable react-hooks/rules-of-hooks */
-      bgType: ({ value, setValue }) => {
-        const [customFileType, setCustomFileType] = useState<null | 'image' | 'video'>(null);
-        const [customFile, setCustomFile] = useState<null | File>(null);
-        const [customFileUrl, setCustomFileUrl] = useState<null | string>(null);
-        const fileInputRef = useRef<HTMLInputElement>(null);
-
-        return (
-          <div className={styles.bgSelect}>
-            {[
-              { v: 11, media: '', loadTexture: true, type: 'custom' as const },
-              { v: 0, media: bgGrid, loadTexture: false },
-              { v: 1, media: bgBars, loadTexture: false },
-              { v: 2, media: bgHalf, loadTexture: false },
-              { v: 3, media: bgTahoeLightImg, loadTexture: true },
-              { v: 4, media: bgBuildings, loadTexture: true },
-              { v: 5, media: bgText, loadTexture: true },
-              { v: 6, media: bgTimcook, loadTexture: true },
-              { v: 7, media: bgUI, loadTexture: true },
-              { v: 8, media: bgVideoFish, loadTexture: true, type: 'video' as const },
-              { v: 9, media: bgVideo2, loadTexture: true, type: 'video' as const },
-              { v: 10, media: bgVideo3, loadTexture: true, type: 'video' as const },
-            ].map(({ v, media, loadTexture, type }) => {
-              const mediaType = type === 'custom' ? customFileType : (type ?? 'image');
-              const mediaUrl = type === 'custom' ? customFileUrl : media;
-              return (
-                <div
-                  className={clsx(
-                    styles.bgSelectItem,
-                    styles[`bgSelectItemType${capitalize(type ?? 'image')}`],
-                    {
-                      [styles.bgSelectItemActive]: value === v,
-                    },
-                  )}
-                  // style={{ backgroundImage: !type ? `url(${media})` : '' }}
-                  key={v}
-                  onClick={() => {
-                    if (type === 'custom') {
-                      if (!mediaUrl) {
-                        fileInputRef.current?.click();
-                      } else if (value === v) {
-                        fileInputRef.current?.click();
-                      }
-                    }
-                    setValue(v);
-                    if (loadTexture && mediaUrl) {
-                      stateRef.current.bgTextureUrl = mediaUrl;
-                      if (mediaType === 'video') {
-                        stateRef.current.bgTextureType = 'video';
-                      } else {
-                        stateRef.current.bgTextureType = 'image';
-                      }
-                    } else {
-                      stateRef.current.bgTextureUrl = null;
-                      stateRef.current.bgTextureReady = false;
-                    }
-                  }}
-                >
-                  {mediaUrl &&
-                    (mediaType === 'video' ? (
-                      <video
-                        playsInline
-                        muted={true}
-                        loop
-                        className={styles.bgSelectItemVideo}
-                        ref={(ref) => {
-                          if (ref) {
-                            stateRef.current.bgVideoEls.set(v, ref);
-                          } else {
-                            stateRef.current.bgVideoEls.delete(v);
-                          }
-                        }}
-                      >
-                        <source src={mediaUrl}></source>
-                      </video>
-                    ) : mediaType === 'image' ? (
-                      <img src={mediaUrl} className={styles.bgSelectItemImg} />
-                    ) : null)}
-                  {type === 'custom' ? (
-                    <>
-                      <input
-                        type="file"
-                        accept="image/*,video/*"
-                        ref={fileInputRef}
-                        multiple={false}
-                        onChange={(e) => {
-                          if (!e.target.files?.[0]) {
-                            return;
-                          }
-                          setCustomFile(e.target.files[0]);
-                          if (customFileUrl) {
-                            URL.revokeObjectURL(customFileUrl);
-                          }
-                          const newUrl = URL.createObjectURL(e.target.files[0]);
-                          setCustomFileUrl(newUrl);
-                          const fileType = e.target.files[0].type.startsWith('image/')
-                            ? 'image'
-                            : 'video';
-                          setCustomFileType(fileType);
-                          setValue(v);
-                          stateRef.current.bgTextureUrl = newUrl;
-                          if (fileType === 'video') {
-                            stateRef.current.bgTextureType = 'video';
-                          } else {
-                            stateRef.current.bgTextureType = 'image';
-                          }
-                        }}
-                      ></input>
-                      <FileUploadOutlinedIcon />
-                    </>
-                  ) : null}
-                  <div
-                    className={clsx(
-                      styles.bgSelectItemOverlay,
-                      styles[`bgSelectItemOverlay${capitalize(type ?? 'image')}`],
-                    )}
-                  >
-                    {mediaType === 'video' && (
-                      <PlayCircleOutlinedIcon
-                        className={styles.bgSelectItemVideoIcon}
-                        style={{
-                          opacity: value !== v ? 1 : 0,
-                        }}
-                      />
-                    )}
-                    {type === 'custom' && (
-                      <div className={styles.bgSelectItemCustomIcon}>
-                        <FileUploadOutlinedIcon />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        );
-      },
-      /* eslint-enable react-hooks/rules-of-hooks */
-    },
+    containerRender: { bgType: renderBackground },
   });
 
   const stateRef = useRef<{
@@ -331,6 +304,38 @@ function App() {
   stateRef.current.canvasInfo = canvasInfo;
   stateRef.current.controls = controls;
   stateRef.current.langName = langName;
+
+  const selectedBackground = backgroundOptions.find(({ v, loadTexture }) => v === controls.bgType && loadTexture);
+  const textureUrl = selectedBackground?.type === 'custom'
+    ? customMedia?.url ?? null
+    : selectedBackground?.media ?? null;
+  const textureType = selectedBackground?.type === 'custom'
+    ? customMedia?.type ?? null
+    : selectedBackground ? (selectedBackground.type ?? 'image') : null;
+
+  // Keep preset application independent of whether the picker is mounted.
+  useLayoutEffect(() => {
+    const state = stateRef.current;
+    state.bgTextureUrl = textureUrl;
+    state.bgTextureType = textureType;
+    if (!textureUrl) state.bgTextureReady = false;
+
+    // Playback must also survive the picker being hidden by Leva's filter.
+    if (textureUrl && textureType === 'video') {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.loop = true;
+      video.playsInline = true;
+      video.src = textureUrl;
+      state.bgVideoEls.set(controls.bgType, video);
+      return () => {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        state.bgVideoEls.delete(controls.bgType);
+      };
+    }
+  }, [controls.bgType, textureUrl, textureType]);
 
   useLayoutEffect(() => {
     const state = stateRef.current;
