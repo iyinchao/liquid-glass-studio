@@ -91,10 +91,108 @@ function App() {
   // Incrementing key forces React to remount the <canvas>, giving us a fresh element
   // with no prior context (needed because WebGL/WebGPU contexts are mutually exclusive)
   const [canvasKey, setCanvasKey] = useState(0);
+  const [customMedia, setCustomMedia] = useState<{ url: string; type: 'image' | 'video' } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => () => {
+    if (customMedia) URL.revokeObjectURL(customMedia.url);
+  }, [customMedia]);
 
   useEffect(() => {
     detectWebGPU().then(setWebgpuDetect);
   }, []);
+
+  const renderBackground = useCallback(({ value, setValue }: {
+    value: number;
+    setValue: (v: number) => void;
+  }) => {
+    const backgrounds = backgroundOptions.map(({ v, media, loadTexture, type }) => ({
+      v,
+      loadTexture,
+      type,
+      mediaType: type === 'custom' ? customMedia?.type : (type ?? 'image'),
+      mediaUrl: type === 'custom' ? customMedia?.url : media,
+    }));
+
+    return (
+      <div className={styles.bgSelect}>
+        {backgrounds.map(({ v, type, mediaType, mediaUrl }) => {
+          return (
+            <div
+              className={clsx(
+                styles.bgSelectItem,
+                styles[`bgSelectItemType${capitalize(type ?? 'image')}`],
+                {
+                  [styles.bgSelectItemActive]: value === v,
+                },
+              )}
+              key={v}
+              onClick={() => {
+                if (type === 'custom' && (!mediaUrl || value === v)) {
+                  fileInputRef.current?.click();
+                }
+                setValue(v);
+              }}
+            >
+              {mediaUrl &&
+                (mediaType === 'video' ? (
+                  <video
+                    playsInline
+                    muted={true}
+                    loop
+                    className={styles.bgSelectItemVideo}
+                  >
+                    <source src={mediaUrl}></source>
+                  </video>
+                ) : mediaType === 'image' ? (
+                  <img src={mediaUrl} className={styles.bgSelectItemImg} />
+                ) : null)}
+              {type === 'custom' ? (
+                <>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    ref={fileInputRef}
+                    multiple={false}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      setCustomMedia({
+                        url: URL.createObjectURL(file),
+                        type: file.type.startsWith('image/') ? 'image' : 'video',
+                      });
+                      setValue(v);
+                    }}
+                  ></input>
+                  <FileUploadOutlinedIcon />
+                </>
+              ) : null}
+              <div
+                className={clsx(
+                  styles.bgSelectItemOverlay,
+                  styles[`bgSelectItemOverlay${capitalize(type ?? 'image')}`],
+                )}
+              >
+                {mediaType === 'video' && (
+                  <PlayCircleOutlinedIcon
+                    className={styles.bgSelectItemVideoIcon}
+                    style={{
+                      opacity: value !== v ? 1 : 0,
+                    }}
+                  />
+                )}
+                {type === 'custom' && (
+                  <div className={styles.bgSelectItemCustomIcon}>
+                    <FileUploadOutlinedIcon />
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }, [customMedia]);
 
   const { controls, lang, langName, levaGlobal, controlsAPI } = useLevaControls({
     rendererOptions: {
@@ -105,118 +203,7 @@ function App() {
         setCanvasKey((k) => k + 1);
       },
     },
-    containerRender: {
-      /* eslint-disable react-hooks/rules-of-hooks */
-      bgType: ({ value, setValue }) => {
-        const [customMedia, setCustomMedia] = useState<{ url: string; type: 'image' | 'video' } | null>(null);
-        const fileInputRef = useRef<HTMLInputElement>(null);
-        const backgrounds = backgroundOptions.map(({ v, media, loadTexture, type }) => ({
-          v,
-          loadTexture,
-          type,
-          mediaType: type === 'custom' ? customMedia?.type : (type ?? 'image'),
-          mediaUrl: type === 'custom' ? customMedia?.url : media,
-        }));
-        const selectedTexture = backgrounds.find(({ v, loadTexture }) => v === value && loadTexture);
-        const textureUrl = selectedTexture?.mediaUrl ?? null;
-        const textureType = selectedTexture?.mediaType ?? null;
-
-        useLayoutEffect(() => {
-          const state = stateRef.current;
-          state.bgTextureUrl = textureUrl;
-          state.bgTextureType = textureType;
-          if (!textureUrl) state.bgTextureReady = false;
-        }, [textureUrl, textureType]);
-
-        return (
-          <div className={styles.bgSelect}>
-            {backgrounds.map(({ v, type, mediaType, mediaUrl }) => {
-              return (
-                <div
-                  className={clsx(
-                    styles.bgSelectItem,
-                    styles[`bgSelectItemType${capitalize(type ?? 'image')}`],
-                    {
-                      [styles.bgSelectItemActive]: value === v,
-                    },
-                  )}
-                  key={v}
-                  onClick={() => {
-                    if (type === 'custom' && (!mediaUrl || value === v)) {
-                      fileInputRef.current?.click();
-                    }
-                    setValue(v);
-                  }}
-                >
-                  {mediaUrl &&
-                    (mediaType === 'video' ? (
-                      <video
-                        playsInline
-                        muted={true}
-                        loop
-                        className={styles.bgSelectItemVideo}
-                        ref={(ref) => {
-                          if (ref) {
-                            stateRef.current.bgVideoEls.set(v, ref);
-                          } else {
-                            stateRef.current.bgVideoEls.delete(v);
-                          }
-                        }}
-                      >
-                        <source src={mediaUrl}></source>
-                      </video>
-                    ) : mediaType === 'image' ? (
-                      <img src={mediaUrl} className={styles.bgSelectItemImg} />
-                    ) : null)}
-                  {type === 'custom' ? (
-                    <>
-                      <input
-                        type="file"
-                        accept="image/*,video/*"
-                        ref={fileInputRef}
-                        multiple={false}
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          if (customMedia) URL.revokeObjectURL(customMedia.url);
-                          setCustomMedia({
-                            url: URL.createObjectURL(file),
-                            type: file.type.startsWith('image/') ? 'image' : 'video',
-                          });
-                          setValue(v);
-                        }}
-                      ></input>
-                      <FileUploadOutlinedIcon />
-                    </>
-                  ) : null}
-                  <div
-                    className={clsx(
-                      styles.bgSelectItemOverlay,
-                      styles[`bgSelectItemOverlay${capitalize(type ?? 'image')}`],
-                    )}
-                  >
-                    {mediaType === 'video' && (
-                      <PlayCircleOutlinedIcon
-                        className={styles.bgSelectItemVideoIcon}
-                        style={{
-                          opacity: value !== v ? 1 : 0,
-                        }}
-                      />
-                    )}
-                    {type === 'custom' && (
-                      <div className={styles.bgSelectItemCustomIcon}>
-                        <FileUploadOutlinedIcon />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        );
-      },
-      /* eslint-enable react-hooks/rules-of-hooks */
-    },
+    containerRender: { bgType: renderBackground },
   });
 
   const stateRef = useRef<{
@@ -317,6 +304,38 @@ function App() {
   stateRef.current.canvasInfo = canvasInfo;
   stateRef.current.controls = controls;
   stateRef.current.langName = langName;
+
+  const selectedBackground = backgroundOptions.find(({ v, loadTexture }) => v === controls.bgType && loadTexture);
+  const textureUrl = selectedBackground?.type === 'custom'
+    ? customMedia?.url ?? null
+    : selectedBackground?.media ?? null;
+  const textureType = selectedBackground?.type === 'custom'
+    ? customMedia?.type ?? null
+    : selectedBackground ? (selectedBackground.type ?? 'image') : null;
+
+  // Keep preset application independent of whether the picker is mounted.
+  useLayoutEffect(() => {
+    const state = stateRef.current;
+    state.bgTextureUrl = textureUrl;
+    state.bgTextureType = textureType;
+    if (!textureUrl) state.bgTextureReady = false;
+
+    // Playback must also survive the picker being hidden by Leva's filter.
+    if (textureUrl && textureType === 'video') {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.loop = true;
+      video.playsInline = true;
+      video.src = textureUrl;
+      state.bgVideoEls.set(controls.bgType, video);
+      return () => {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        state.bgVideoEls.delete(controls.bgType);
+      };
+    }
+  }, [controls.bgType, textureUrl, textureType]);
 
   useLayoutEffect(() => {
     const state = stateRef.current;

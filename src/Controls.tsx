@@ -324,7 +324,7 @@ export const useLevaControls = ({
         },
       }, { collapsed: folderState.debugSettings }),
     }),
-    [langName, rendererOptions?.webgpuSupported],
+    [langName, rendererOptions?.webgpuSupported, containerRender.bgType],
   );
 
   useEffect(() => {
