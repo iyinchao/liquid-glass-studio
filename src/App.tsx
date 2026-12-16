@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
 } from 'react';
 import styles from './App.module.scss';
 import {
@@ -22,6 +21,7 @@ import {
   gpuUpdateVideoTexture,
 } from './utils/GPUUtils';
 import { detectWebGPU, type WebGPUDetectResult } from './utils/gpuDetect';
+import { getPreviewRenderSize } from './utils/previewSize';
 import { buildSmoothCorners } from './utils/smoothShapeUtils';
 import { buildRectangleContour, type RectangleGeometry, MAX_CONTOUR_POINTS } from './utils/contourUtils';
 import { ResizableWindow } from './components/ResizableWindow';
@@ -384,14 +384,6 @@ function App() {
     };
   }, []);
 
-  useLayoutEffect(() => {
-    if (!canvasRef.current) {
-      return;
-    }
-    canvasRef.current.width = canvasInfo.width * canvasInfo.dpr;
-    canvasRef.current.height = canvasInfo.height * canvasInfo.dpr;
-  }, [canvasInfo]);
-
   // Sync rendererBackend to stateRef
   stateRef.current.rendererBackend = rendererBackend;
 
@@ -470,22 +462,6 @@ function App() {
       stateRef.current.activeRenderer = renderer;
     }
 
-    // The new canvas (from key change) starts at default 300x150.
-    // Apply current canvasInfo dimensions and force a renderer resize.
-    const ci = stateRef.current.canvasInfo;
-    canvasEl.width = ci.width * ci.dpr;
-    canvasEl.height = ci.height * ci.dpr;
-    if (stateRef.current.activeRenderer) {
-      const w = ci.width * ci.dpr;
-      const h = ci.height * ci.dpr;
-      if (stateRef.current.rendererBackend === 'webgl') {
-        const gl = canvasEl.getContext('webgl2');
-        gl?.viewport(0, 0, Math.round(w), Math.round(h));
-      }
-      stateRef.current.activeRenderer.resize(w, h);
-      stateRef.current.activeRenderer.setUniform('u_resolution', [w, h]);
-    }
-
     // Restore the background texture URL so the render loop detects the
     // null→url transition on the next frame and reloads the texture.
     requestAnimationFrame(() => {
@@ -501,6 +477,7 @@ function App() {
   useEffect(() => {
     let raf: number | null = null;
     const lastState = {
+      renderer: null as IMultiPassRenderer | null,
       canvasInfo: null as typeof canvasInfo | null,
       controls: null as typeof controls | null,
       bgTextureType: null as typeof stateRef.current.bgTextureType,
@@ -513,29 +490,25 @@ function App() {
       raf = requestAnimationFrame(render);
 
       const renderer = stateRef.current.activeRenderer;
-      if (!renderer) return;
-
       const canvasEl = canvasRef.current;
-      if (!canvasEl) return;
+      if (!renderer || renderer.canvas !== canvasEl) return;
 
       const backend = stateRef.current.rendererBackend;
       const canvasInfo = stateRef.current.canvasInfo;
       const textureUrl = stateRef.current.bgTextureUrl;
 
-      if (
-        !lastState.canvasInfo ||
-        lastState.canvasInfo.width !== canvasInfo.width ||
-        lastState.canvasInfo.height !== canvasInfo.height ||
-        lastState.canvasInfo.dpr !== canvasInfo.dpr
-      ) {
-        if (backend === 'webgl') {
-          const gl = canvasEl.getContext('webgl2');
-          if (gl) {
-            gl.viewport(0, 0, Math.round(canvasInfo.width * canvasInfo.dpr), Math.round(canvasInfo.height * canvasInfo.dpr));
-          }
+      const rendererChanged = lastState.renderer !== renderer;
+      if (rendererChanged || lastState.canvasInfo !== canvasInfo) {
+        const { width, height } = getPreviewRenderSize(canvasInfo, canvasInfo.dpr, renderer.renderLimits);
+        if (rendererChanged || canvasEl.width !== width || canvasEl.height !== height) {
+          // Shrink before growing so the intermediate canvas stays within the pixel budget.
+          if (canvasEl.width > width) canvasEl.width = width;
+          if (canvasEl.height !== height) canvasEl.height = height;
+          if (canvasEl.width !== width) canvasEl.width = width;
+          renderer.resize(width, height);
         }
-        renderer.resize(canvasInfo.width * canvasInfo.dpr, canvasInfo.height * canvasInfo.dpr);
-        renderer.setUniform('u_resolution', [canvasInfo.width * canvasInfo.dpr, canvasInfo.height * canvasInfo.dpr]);
+        lastState.renderer = renderer;
+        lastState.canvasInfo = canvasInfo;
       }
 
       // Texture management
@@ -597,7 +570,6 @@ function App() {
       }
       lastState.controls = stateRef.current.controls;
       lastState.bgTextureType = stateRef.current.bgTextureType;
-      lastState.canvasInfo = canvasInfo;
       lastState.bgTextureUrl = stateRef.current.bgTextureUrl;
 
       // Video texture update
@@ -665,13 +637,17 @@ function App() {
         contourKey = nextContourKey;
       }
 
+      const scaleX = canvasEl.width / Math.max(1, canvasInfo.width);
+      const scaleY = canvasEl.height / Math.max(1, canvasInfo.height);
+      const pointerScaleX = scaleX / canvasInfo.dpr;
+      const pointerScaleY = scaleY / canvasInfo.dpr;
       renderer.setUniforms({
-        u_resolution: [canvasInfo.width * canvasInfo.dpr, canvasInfo.height * canvasInfo.dpr],
-        u_dpr: canvasInfo.dpr,
+        u_resolution: [canvasEl.width, canvasEl.height],
+        u_dpr: scaleY,
         u_blurWeights: stateRef.current.blurWeights,
         u_blurRadius: stateRef.current.controls.blurRadius,
-        u_mouse: [stateRef.current.canvasPointerPos.x, stateRef.current.canvasPointerPos.y],
-        u_mouseSpring: [mouseSpring.x, mouseSpring.y],
+        u_mouse: [stateRef.current.canvasPointerPos.x * pointerScaleX, stateRef.current.canvasPointerPos.y * pointerScaleY],
+        u_mouseSpring: [mouseSpring.x * pointerScaleX, mouseSpring.y * pointerScaleY],
         u_shapeWidth: shapeSizeSpring.x,
         u_shapeHeight: shapeSizeSpring.y,
         u_shapeRadius:
@@ -792,12 +768,7 @@ function App() {
             key={canvasKey}
             ref={canvasRef}
             className={styles.canvas}
-            style={
-              {
-                ['--dpr']: canvasInfo.dpr,
-                cursor: controls.showCursor ? 'default' : 'none',
-              } as CSSProperties
-            }
+            style={{ cursor: controls.showCursor ? 'default' : 'none' }}
           />
         </div>
       </ResizableWindow>

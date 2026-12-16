@@ -218,6 +218,8 @@ class GPURenderPassObj {
 // ---- Multi-Pass Renderer ----
 
 export class GPUMultiPassRenderer implements IMultiPassRenderer {
+  readonly canvas: HTMLCanvasElement;
+  readonly renderLimits: { width: number; height: number };
   private device: GPUDevice;
   private context: GPUCanvasContext;
   private canvasFormat: GPUTextureFormat;
@@ -238,7 +240,10 @@ export class GPUMultiPassRenderer implements IMultiPassRenderer {
     configs: RenderPassConfig[],
     device: GPUDevice,
   ) {
+    this.canvas = canvas;
     this.device = device;
+    const textureLimit = device.limits.maxTextureDimension2D;
+    this.renderLimits = { width: textureLimit, height: textureLimit };
     const context = canvas.getContext('webgpu');
     if (!context) throw new Error('WebGPU context not available');
     this.context = context;

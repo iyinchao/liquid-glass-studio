@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import type { IMultiPassRenderer, RenderPassConfig } from './RendererInterface';
+
 // 基础类型定义
 type GL = WebGL2RenderingContext;
 
@@ -20,13 +22,6 @@ interface UniformInfo {
   isArray: false | {
     size: number;
   };
-}
-
-interface RenderPassConfig {
-  name: string;
-  shader: ShaderSource;
-  inputs?: { [uniformName: string]: string };
-  outputToScreen?: boolean;
 }
 
 // 着色器程序类
@@ -509,7 +504,9 @@ export class RenderPass {
 }
 
 // 多通道渲染器类
-export class MultiPassRenderer {
+export class MultiPassRenderer implements IMultiPassRenderer {
+  readonly canvas: HTMLCanvasElement;
+  readonly renderLimits: { width: number; height: number };
   private gl: GL;
   private passes: Map<string, RenderPass> = new Map();
   private passesArray: RenderPass[] = [];
@@ -523,7 +520,15 @@ export class MultiPassRenderer {
     const ext = gl.getExtension("EXT_color_buffer_float");
     if (!ext) throw new Error("EXT_color_buffer_float not supported");
 
+    this.canvas = canvas;
     this.gl = gl;
+    const textureLimit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const renderbufferLimit = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number;
+    const viewportLimits = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
+    this.renderLimits = {
+      width: Math.min(textureLimit, renderbufferLimit, viewportLimits[0]),
+      height: Math.min(textureLimit, renderbufferLimit, viewportLimits[1]),
+    };
 
     const passesArray: typeof this.passesArray = []
     for (const [index, cfg] of configs.entries()) {
@@ -536,6 +541,7 @@ export class MultiPassRenderer {
   }
 
   public resize(width: number, height: number): void {
+    this.gl.viewport(0, 0, width, height);
     this.passesArray.forEach((pass) => {
       pass.resize(width, height);
     });
