@@ -257,15 +257,18 @@ function App() {
       x: 0,
       y: 0,
       onChange: (c) => {
-        if (!stateRef.current.lastMouseSpringTime) {
-          stateRef.current.lastMouseSpringTime = Date.now();
+        const now = performance.now();
+        if (stateRef.current.lastMouseSpringTime === null) {
+          stateRef.current.lastMouseSpringTime = now;
           stateRef.current.lastMouseSpringValue = c.value;
           return;
         }
 
-        const now = Date.now();
+        const dt = now - stateRef.current.lastMouseSpringTime;
+        if (dt < 0.5) {
+          return;
+        }
         const lastValue = stateRef.current.lastMouseSpringValue;
-        const dt = Math.max(1, now - stateRef.current.lastMouseSpringTime);
         const dx = {
           x: c.value.x - lastValue.x,
           y: c.value.y - lastValue.y,
@@ -284,6 +287,10 @@ function App() {
 
         stateRef.current.lastMouseSpringValue = c.value;
         stateRef.current.lastMouseSpringTime = now;
+      },
+      onRest: () => {
+        stateRef.current.mouseSpringSpeed = { x: 0, y: 0 };
+        stateRef.current.lastMouseSpringTime = null;
       },
     }),
     mouseSpringSpeed: {
@@ -356,12 +363,12 @@ function App() {
     stateRef.current.blurWeights = computeGaussianKernelByRadius(controls.blurRadius);
   }, [controls.blurRadius]);
 
-  const centerizeCanvasWindow = useCallback(() => {
+  const centerizeCanvasWindow = useCallback((nextSize?: { width: number; height: number }) => {
     const ctrl = stateRef.current.canvasWindowCtrlRef;
     if (!ctrl) {
       return;
     }
-    const size = ctrl.getSize();
+    const size = nextSize ?? ctrl.getSize();
     ctrl.setMoveOffset({
       x: window.innerWidth / 2 - size.width / 2,
       y: window.innerHeight / 2 - size.height / 2,
@@ -369,20 +376,26 @@ function App() {
   }, []);
 
   useLayoutEffect(() => {
-    const onResize = () => {
-      centerizeCanvasWindow();
-      setCanvasInfo((v) => ({
-        ...v,
-        dpr: window.devicePixelRatio,
-      }));
+    let dprMediaQuery: MediaQueryList | null = null;
+    const onDprChange = () => {
+      syncViewportAndDpr();
     };
-    window.addEventListener('resize', onResize);
-    onResize();
+    const syncViewportAndDpr = () => {
+      centerizeCanvasWindow();
+      const dpr = window.devicePixelRatio;
+      setCanvasInfo((v) => (v.dpr === dpr ? v : { ...v, dpr }));
+      dprMediaQuery?.removeEventListener('change', onDprChange);
+      dprMediaQuery = window.matchMedia(`(resolution: ${dpr}dppx)`);
+      dprMediaQuery.addEventListener('change', onDprChange);
+    };
+    window.addEventListener('resize', syncViewportAndDpr);
+    syncViewportAndDpr();
 
     return () => {
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', syncViewportAndDpr);
+      dprMediaQuery?.removeEventListener('change', onDprChange);
     };
-  }, []);
+  }, [centerizeCanvasWindow]);
 
   useLayoutEffect(() => {
     if (!canvasRef.current) {
@@ -444,9 +457,13 @@ function App() {
     const onPointerMove = (e: PointerEvent) => {
       const ci = stateRef.current.canvasInfo;
       if (!ci) return;
+      const rect = canvasEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const relX = (e.clientX - rect.left) / rect.width;
+      const relY = 1 - (e.clientY - rect.top) / rect.height;
       stateRef.current.canvasPointerPos = {
-        x: (e.clientX - stateRef.current.canvasPos.x) * ci.dpr,
-        y: (ci.height - (e.clientY - stateRef.current.canvasPos.y)) * ci.dpr,
+        x: relX * ci.width * ci.dpr,
+        y: relY * ci.height * ci.dpr,
       };
       if (stateRef.current.controls.followMouse) {
         stateRef.current.mouseSpring.start(stateRef.current.canvasPointerPos);
@@ -772,13 +789,15 @@ function App() {
       />
       <ResizableWindow
         disableMove
+        minWidth={200}
+        minHeight={200}
         size={canvasInfo}
         onResize={(size) => {
           setCanvasInfo({
             ...size,
             dpr: window.devicePixelRatio,
           });
-          centerizeCanvasWindow();
+          centerizeCanvasWindow(size);
         }}
         onMove={(pos) => {
           stateRef.current.canvasPos = pos;

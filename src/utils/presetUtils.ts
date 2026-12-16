@@ -10,10 +10,13 @@ export function exportPreset(
   controls: ReturnType<typeof useLevaControls>['controls'],
   filename: string = 'liquid-glass-preset.json',
 ): void {
+  const cloned = structuredClone(controls) as Partial<ReturnType<typeof useLevaControls>['controls']>;
+  // Backend selection is host-specific and should not be persisted in visual presets.
+  delete cloned.renderer;
   const preset: PresetData = {
     version: '1.0.0',
     timestamp: new Date().toISOString(),
-    controls: structuredClone(controls),
+    controls: cloned as ReturnType<typeof useLevaControls>['controls'],
   };
 
   const jsonStr = JSON.stringify(preset, null, 2);
@@ -49,6 +52,8 @@ export function importPreset(file: File): Promise<PresetData> {
         // All imported presets now use continuous corners.
         delete currentControls.shapeModel;
         delete currentControls.shapeRoundness;
+        // Keep the active renderer backend intact rather than desyncing the UI toggle.
+        delete (currentControls as Partial<typeof currentControls>).renderer;
         // Earlier presets stored the selected language as a one-item array.
         const savedLanguage: unknown = currentControls.language;
         if (savedLanguage !== undefined) {
