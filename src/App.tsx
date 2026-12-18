@@ -383,8 +383,8 @@ function App() {
     if (!canvasRef.current) {
       return;
     }
-    canvasRef.current.width = canvasInfo.width * canvasInfo.dpr;
-    canvasRef.current.height = canvasInfo.height * canvasInfo.dpr;
+    canvasRef.current.width = Math.max(1, Math.round(canvasInfo.width * canvasInfo.dpr));
+    canvasRef.current.height = Math.max(1, Math.round(canvasInfo.height * canvasInfo.dpr));
   }, [canvasInfo]);
 
   // Sync rendererBackend to stateRef
@@ -441,7 +441,7 @@ function App() {
       if (!ci) return;
       stateRef.current.canvasPointerPos = {
         x: (e.clientX - stateRef.current.canvasPos.x) * ci.dpr,
-        y: (ci.height - (e.clientY - stateRef.current.canvasPos.y)) * ci.dpr,
+        y: canvasEl.height - (e.clientY - stateRef.current.canvasPos.y) * ci.dpr,
       };
       if (stateRef.current.controls.followMouse) {
         stateRef.current.mouseSpring.start(stateRef.current.canvasPointerPos);
@@ -468,14 +468,14 @@ function App() {
     // The new canvas (from key change) starts at default 300x150.
     // Apply current canvasInfo dimensions and force a renderer resize.
     const ci = stateRef.current.canvasInfo;
-    canvasEl.width = ci.width * ci.dpr;
-    canvasEl.height = ci.height * ci.dpr;
+    canvasEl.width = Math.max(1, Math.round(ci.width * ci.dpr));
+    canvasEl.height = Math.max(1, Math.round(ci.height * ci.dpr));
     if (stateRef.current.activeRenderer) {
-      const w = ci.width * ci.dpr;
-      const h = ci.height * ci.dpr;
+      const w = canvasEl.width;
+      const h = canvasEl.height;
       if (stateRef.current.rendererBackend === 'webgl') {
         const gl = canvasEl.getContext('webgl2');
-        gl?.viewport(0, 0, Math.round(w), Math.round(h));
+        gl?.viewport(0, 0, w, h);
       }
       stateRef.current.activeRenderer.resize(w, h);
       stateRef.current.activeRenderer.setUniform('u_resolution', [w, h]);
@@ -515,6 +515,10 @@ function App() {
 
       const backend = stateRef.current.rendererBackend;
       const canvasInfo = stateRef.current.canvasInfo;
+      // Use the same integer backing size for every pass. Fractional DPR can
+      // otherwise round the viewport differently from the texture dimensions.
+      const renderWidth = canvasEl.width;
+      const renderHeight = canvasEl.height;
       const textureUrl = stateRef.current.bgTextureUrl;
 
       if (
@@ -526,11 +530,11 @@ function App() {
         if (backend === 'webgl') {
           const gl = canvasEl.getContext('webgl2');
           if (gl) {
-            gl.viewport(0, 0, Math.round(canvasInfo.width * canvasInfo.dpr), Math.round(canvasInfo.height * canvasInfo.dpr));
+            gl.viewport(0, 0, renderWidth, renderHeight);
           }
         }
-        renderer.resize(canvasInfo.width * canvasInfo.dpr, canvasInfo.height * canvasInfo.dpr);
-        renderer.setUniform('u_resolution', [canvasInfo.width * canvasInfo.dpr, canvasInfo.height * canvasInfo.dpr]);
+        renderer.resize(renderWidth, renderHeight);
+        renderer.setUniform('u_resolution', [renderWidth, renderHeight]);
       }
 
       // Texture management
@@ -661,7 +665,7 @@ function App() {
       }
 
       renderer.setUniforms({
-        u_resolution: [canvasInfo.width * canvasInfo.dpr, canvasInfo.height * canvasInfo.dpr],
+        u_resolution: [renderWidth, renderHeight],
         u_dpr: canvasInfo.dpr,
         u_blurWeights: stateRef.current.blurWeights,
         u_blurRadius: stateRef.current.controls.blurRadius,
