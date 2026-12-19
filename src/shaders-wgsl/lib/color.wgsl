@@ -23,7 +23,8 @@ fn UNCOMPAND_SRGB(a: f32) -> f32 {
   return a / 12.92;
 }
 
-fn COMPAND_RGB(a: f32) -> f32 {
+fn COMPAND_RGB(a_in: f32) -> f32 {
+  let a = max(a_in, 0.0);
   if (a <= 0.0031308) {
     return 12.92 * a;
   }
@@ -88,7 +89,9 @@ fn SRGB_TO_LAB(srgb: vec3f) -> vec3f {
 }
 
 fn LAB_TO_LCH(Lab: vec3f) -> vec3f {
-  return vec3f(Lab.x, sqrt(dot(Lab.yz, Lab.yz)), atan2(Lab.z, Lab.y) * 57.2957795131);
+  let chroma = sqrt(dot(Lab.yz, Lab.yz));
+  let hue = select(0.0, atan2(Lab.z, Lab.y) * 57.2957795131, chroma > 0.000001);
+  return vec3f(Lab.x, chroma, hue);
 }
 
 fn SRGB_TO_LCH(srgb: vec3f) -> vec3f {
