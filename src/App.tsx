@@ -392,6 +392,9 @@ function App() {
     canvasRef.current.height = Math.max(1, Math.round(canvasInfo.height * canvasInfo.dpr));
   }, [canvasInfo]);
 
+  const controlsAPIRef = useRef(controlsAPI);
+  controlsAPIRef.current = controlsAPI;
+
   // Sync rendererBackend to stateRef
   stateRef.current.rendererBackend = rendererBackend;
 
@@ -461,13 +464,28 @@ function App() {
         stateRef.current.activeRenderer = renderer;
       } catch (e) {
         console.error('Failed to create WebGPU renderer, falling back to WebGL:', e);
-        const renderer = createWebGLRenderer(canvasEl);
-        stateRef.current.activeRenderer = renderer;
+        // The current <canvas> may already be locked to a WebGPU context, so remount
+        // a fresh <canvas> before initializing WebGL2.
+        stateRef.current.gpuDevice = null;
+        stateRef.current.activeRenderer = null;
+        stateRef.current.bgTextureUrl = savedBgTextureUrl;
+        stateRef.current.bgTextureType = savedBgTextureType;
+        controlsAPIRef.current({ renderer: ['webgl'] });
+        setRendererBackend('webgl');
+        setCanvasKey((k) => k + 1);
+        return () => {
+          canvasEl.removeEventListener('pointermove', onPointerMove);
+        };
       }
     } else {
       stateRef.current.gpuDevice = null;
-      const renderer = createWebGLRenderer(canvasEl);
-      stateRef.current.activeRenderer = renderer;
+      try {
+        const renderer = createWebGLRenderer(canvasEl);
+        stateRef.current.activeRenderer = renderer;
+      } catch (e) {
+        console.error('Failed to create WebGL2 renderer:', e);
+        stateRef.current.activeRenderer = null;
+      }
     }
 
     // The new canvas (from key change) starts at default 300x150.
