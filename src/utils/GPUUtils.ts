@@ -644,35 +644,147 @@ export function gpuCreateEmptyTexture(device: GPUDevice, width = 1, height = 1):
   });
 }
 
+interface MipmapGenerator {
+  pipeline: GPURenderPipeline;
+  sampler: GPUSampler;
+  layout: GPUBindGroupLayout;
+}
+
+const mipmapGenerators = new WeakMap<GPUDevice, MipmapGenerator>();
+
+const MIPMAP_SHADER_WGSL = /* wgsl */ `
+struct VsOut {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+  var positions = array<vec2f, 3>(
+    vec2f(-1.0, -1.0),
+    vec2f(3.0, -1.0),
+    vec2f(-1.0, 3.0),
+  );
+  let p = positions[idx];
+  var out: VsOut;
+  out.pos = vec4f(p, 0.0, 1.0);
+  out.uv = vec2f((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5);
+  return out;
+}
+
+@group(0) @binding(0) var srcTex: texture_2d<f32>;
+@group(0) @binding(1) var srcSampler: sampler;
+
+@fragment
+fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
+  return textureSampleLevel(srcTex, srcSampler, uv, 0.0);
+}
+`;
+
+function getMipmapGenerator(device: GPUDevice): MipmapGenerator {
+  const existing = mipmapGenerators.get(device);
+  if (existing) return existing;
+
+  const module = device.createShaderModule({ code: MIPMAP_SHADER_WGSL });
+  const layout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+    ],
+  });
+  const pipeline = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+    vertex: { module, entryPoint: 'vs_main' },
+    fragment: {
+      module,
+      entryPoint: 'fs_main',
+      targets: [{ format: 'rgba8unorm' }],
+    },
+    primitive: { topology: 'triangle-list' },
+  });
+  const sampler = device.createSampler({
+    minFilter: 'linear',
+    magFilter: 'linear',
+    addressModeU: 'clamp-to-edge',
+    addressModeV: 'clamp-to-edge',
+  });
+
+  const generator = { pipeline, sampler, layout };
+  mipmapGenerators.set(device, generator);
+  return generator;
+}
+
+function generateTextureMipmaps(device: GPUDevice, texture: GPUTexture, mipLevelCount: number): void {
+  if (mipLevelCount <= 1) return;
+  const { pipeline, sampler, layout } = getMipmapGenerator(device);
+  const encoder = device.createCommandEncoder();
+
+  for (let level = 1; level < mipLevelCount; level++) {
+    const bindGroup = device.createBindGroup({
+      layout,
+      entries: [
+        {
+          binding: 0,
+          resource: texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }),
+        },
+        { binding: 1, resource: sampler },
+      ],
+    });
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{
+        view: texture.createView({ baseMipLevel: level, mipLevelCount: 1 }),
+        loadOp: 'clear',
+        storeOp: 'store',
+      }],
+    });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.draw(3);
+    pass.end();
+  }
+
+  device.queue.submit([encoder.finish()]);
+}
+
 export async function gpuUpdateVideoTexture(
   device: GPUDevice,
   texture: GPUTexture,
   video: HTMLVideoElement,
 ): Promise<{ ratio: number; texture: GPUTexture } | undefined> {
   if (video.readyState < video.HAVE_CURRENT_DATA) return;
+  if (video.videoWidth === 0 || video.videoHeight === 0) return;
 
-  let ratio = video.videoWidth / video.videoHeight;
-  if (isNaN(ratio)) ratio = 1;
+  // Use createImageBitmap to ensure consistent sRGB color handling (same as image path)
+  const bitmap = await createImageBitmap(video);
+  const w = bitmap.width;
+  const h = bitmap.height;
+  if (w === 0 || h === 0) {
+    bitmap.close();
+    return;
+  }
 
-  // Recreate texture if video size changed
+  const ratio = w / h;
+  const mipLevelCount = Math.floor(Math.log2(Math.max(w, h))) + 1;
+
+  // Recreate texture if decoded video dimensions or mip chain depth changed
   let oldTexture: GPUTexture | null = null;
-  if (texture.width !== video.videoWidth || texture.height !== video.videoHeight) {
+  if (texture.width !== w || texture.height !== h || texture.mipLevelCount !== mipLevelCount) {
     oldTexture = texture;
     texture = device.createTexture({
-      size: [video.videoWidth, video.videoHeight],
+      size: [w, h],
+      mipLevelCount,
       format: 'rgba8unorm',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
     });
   }
 
-  // Use createImageBitmap to ensure consistent sRGB color handling (same as image path)
-  const bitmap = await createImageBitmap(video);
   device.queue.copyExternalImageToTexture(
     { source: bitmap, flipY: false },
-    { texture },
-    [bitmap.width, bitmap.height],
+    { texture, mipLevel: 0 },
+    [w, h],
   );
   bitmap.close();
+  generateTextureMipmaps(device, texture, mipLevelCount);
 
   // Destroy old texture after the new one is ready and written to
   if (oldTexture) {
