@@ -118,14 +118,19 @@ vec4 getTextureDispersion(
   float factor
 ) {
   vec4 pixel = vec4(1.0);
+  // Normal dispersion (n_B > n_G > n_R) with positive log-symmetric scaling
+  // so shorter wavelengths refract more strongly and no channel collapses to zero.
+  float scaleR = exp((N_R - 1.0) * factor);
+  float scaleG = 1.0;
+  float scaleB = exp((N_B - 1.0) * factor);
 
-  float bgR = texture(tex1, v_uv + offset * (1.0 - (N_R - 1.0) * factor)).r;
-  float bgG = texture(tex1, v_uv + offset * (1.0 - (N_G - 1.0) * factor)).g;
-  float bgB = texture(tex1, v_uv + offset * (1.0 - (N_B - 1.0) * factor)).b;
+  float bgR = texture(tex1, v_uv + offset * scaleR).r;
+  float bgG = texture(tex1, v_uv + offset * scaleG).g;
+  float bgB = texture(tex1, v_uv + offset * scaleB).b;
 
-  float blurR = texture(tex2, v_uv + offset * (1.0 - (N_R - 1.0) * factor)).r;
-  float blurG = texture(tex2, v_uv + offset * (1.0 - (N_G - 1.0) * factor)).g;
-  float blurB = texture(tex2, v_uv + offset * (1.0 - (N_B - 1.0) * factor)).b;
+  float blurR = texture(tex2, v_uv + offset * scaleR).r;
+  float blurG = texture(tex2, v_uv + offset * scaleG).g;
+  float blurB = texture(tex2, v_uv + offset * scaleB).b;
 
   pixel.r = mix(bgR, blurR, mixRate);
   pixel.g = mix(bgG, blurG, mixRate);
