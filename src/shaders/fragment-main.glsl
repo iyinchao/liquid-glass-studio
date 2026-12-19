@@ -200,6 +200,14 @@ void main() {
     // Preserve cancellation at the neck: normalizing this vector would amplify noise.
     vec2 physicalPhase = doublePhase(gradient, reference * reference);
     vec2 phase = mix(arcPhase, physicalPhase, clamp(u_darkEdgeLighting, 0.0, 1.0));
+    if (h > 0.0 && h < 1.0) {
+      // Across the smooth-union bridge, the two unmerged contour phases oppose the
+      // bridge normal by 180 degrees. Blend smoothly toward the merged SDF normal phase.
+      float gradSq = dot(gradient, gradient);
+      float gradRatio = sqrt(gradSq / max(reference * reference, 1e-12));
+      vec2 neckPhase = doublePhase(gradient, gradSq) * smoothstep(0.05, 0.25, gradRatio);
+      phase = mix(phase, neckPhase, 4.0 * h * (1.0 - h));
+    }
     float signal = dot(phase, vec2(cos(2.0 * u_glareAngle), -sin(2.0 * u_glareAngle)));
     float progress = acos(clamp(signal, -1.0, 1.0)) / PI;
     float arcRate = mix(u_contourPoints[0].w, 2.0 / (PI * 100.0), h);
