@@ -118,5 +118,5 @@ void main() {
 
   float shadow = exp(-1.0 / u_shadowExpand * abs(merged) * u_resolution1x.y) * 0.6 * u_shadowFactor;
 
-  fragColor = vec4(bgColor - vec3(shadow), 1.0);
+  fragColor = vec4(max(bgColor - vec3(shadow), 0.0), 1.0);
 }
