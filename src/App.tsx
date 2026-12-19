@@ -506,6 +506,7 @@ function App() {
       bgTextureType: null as typeof stateRef.current.bgTextureType,
       bgTextureUrl: null as typeof stateRef.current.bgTextureUrl,
     };
+    let imageLoadId = 0;
     let contourKey = '';
     let corners = buildSmoothCorners({ width: 200, height: 200, radius: 80, smoothing: 1 });
     let contour = { points: new Float32Array(MAX_CONTOUR_POINTS * 4), count: 0 };
@@ -544,6 +545,7 @@ function App() {
 
       // Texture management
       if (textureUrl !== lastState.bgTextureUrl) {
+        imageLoadId++;
         if (lastState.bgTextureType === 'video') {
           if (lastState.controls?.bgType !== undefined) {
             stateRef.current.bgVideoEls.get(lastState.controls.bgType)?.pause();
@@ -562,28 +564,44 @@ function App() {
           }
         } else {
           if (stateRef.current.bgTextureType === 'image') {
-            const rafId = requestAnimationFrame(() => { stateRef.current.bgTextureReady = false; });
+            const loadId = imageLoadId;
+            const isCurrentImage = () =>
+              loadId === imageLoadId &&
+              stateRef.current.activeRenderer === renderer &&
+              stateRef.current.bgTextureUrl === textureUrl;
+            const rafId = requestAnimationFrame(() => {
+              if (isCurrentImage()) stateRef.current.bgTextureReady = false;
+            });
+            const onLoadError = (error: unknown) => {
+              if (!isCurrentImage()) return;
+              stateRef.current.bgTextureReady = false;
+              console.error('Failed to load background image:', error);
+            };
             if (backend === 'webgl') {
               const gl = canvasEl.getContext('webgl2');
               if (gl) {
                 loadTextureFromURL(gl, textureUrl).then(({ texture, ratio }) => {
-                  if (stateRef.current.bgTextureUrl === textureUrl) {
-                    cancelAnimationFrame(rafId);
-                    stateRef.current.bgTexture = texture;
-                    stateRef.current.bgTextureRatio = ratio;
-                    stateRef.current.bgTextureReady = true;
+                  if (!isCurrentImage()) {
+                    gl.deleteTexture(texture);
+                    return;
                   }
-                });
-              }
-            } else if (stateRef.current.gpuDevice) {
-              gpuLoadTextureFromURL(stateRef.current.gpuDevice, textureUrl).then(({ texture, ratio }) => {
-                if (stateRef.current.bgTextureUrl === textureUrl) {
                   cancelAnimationFrame(rafId);
                   stateRef.current.bgTexture = texture;
                   stateRef.current.bgTextureRatio = ratio;
                   stateRef.current.bgTextureReady = true;
+                }).catch(onLoadError);
+              }
+            } else if (stateRef.current.gpuDevice) {
+              gpuLoadTextureFromURL(stateRef.current.gpuDevice, textureUrl).then(({ texture, ratio }) => {
+                if (!isCurrentImage()) {
+                  texture.destroy();
+                  return;
                 }
-              });
+                cancelAnimationFrame(rafId);
+                stateRef.current.bgTexture = texture;
+                stateRef.current.bgTextureRatio = ratio;
+                stateRef.current.bgTextureReady = true;
+              }).catch(onLoadError);
             }
           } else if (stateRef.current.bgTextureType === 'video') {
             stateRef.current.bgTextureReady = false;
@@ -735,6 +753,7 @@ function App() {
     raf = requestAnimationFrame(render);
 
     return () => {
+      imageLoadId++;
       if (raf) {
         cancelAnimationFrame(raf);
       }
