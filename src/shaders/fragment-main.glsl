@@ -170,7 +170,8 @@ void main() {
   vec2 p2 = (vec2(0, 0) - u_mouseSpring) / u_resolution.y;
   // merged shape
   vec2 distances = shapeDistances(p1, p2, gl_FragCoord.xy);
-  float merged = smin(distances.x, distances.y, u_mergeRate);
+  float mergeRate = effectiveMergeRate();
+  float merged = smin(distances.x, distances.y, mergeRate);
 
 
   // Normalize the SDF gradient so the border stays in CSS pixels, including at merged corners.
@@ -182,8 +183,8 @@ void main() {
   if (u_contourCount > 1 && u_darkEdgeWidth > 0.0 && u_darkEdgeFactor > 0.0 &&
       abs(merged) / (sdfGradient * u_dpr) < u_darkEdgeWidth + edgeSoftness + 2.0 / u_dpr) {
     // Use the same smooth-union weight as the silhouette.
-    float h = u_mergeRate > 0.0
-      ? clamp(0.5 + 0.5 * (distances.y - distances.x) / u_mergeRate, 0.0, 1.0)
+    float h = mergeRate > 0.0
+      ? clamp(0.5 + 0.5 * (distances.y - distances.x) / mergeRate, 0.0, 1.0)
       : step(distances.x, distances.y);
     if (u_showShape1 != 1) h = 0.0;
     vec2 localCircle = (gl_FragCoord.xy - u_resolution * 0.5) / u_dpr;
