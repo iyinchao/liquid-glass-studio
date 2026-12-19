@@ -53,6 +53,28 @@ out vec4 fragColor;
 #include './lib/sdf.glsl'
 #include './lib/math.glsl'
 
+// Match the primitive weights of the smooth union.
+float circleBlendWeight(vec2 distances) {
+  if (u_showShape1 != 1) return 0.0;
+  return u_mergeRate > 0.0
+    ? clamp(0.5 + 0.5 * (distances.y - distances.x) / u_mergeRate, 0.0, 1.0)
+    : step(distances.x, distances.y);
+}
+
+float refractionProfileWidth(vec2 distances) {
+  // Let the displacement reach zero before opposing normals meet in a thin rectangle.
+  float inradius = 0.5 * min(u_shapeWidth, u_shapeHeight);
+  if (inradius >= u_refThickness) return u_refThickness;
+  return mix(inradius, u_refThickness, circleBlendWeight(distances));
+}
+
+float refractionEdgeFactor(float depth, float width) {
+  float ratio = max(1.0 - depth / width, 0.0);
+  float thetaI = safeAsin(pow(ratio, 2.0));
+  float thetaT = safeAsin(1.0 / u_refFactor * sin(thetaI));
+  return -tan(thetaT - thetaI);
+}
+
 vec2 getNormal(vec2 p1, vec2 p2, vec2 p) {
   // 使用场景尺度自适应的 eps
   vec2 h = vec2(max(abs(dFdx(p.x)), 0.0001), max(abs(dFdy(p.y)), 0.0001));
@@ -181,11 +203,7 @@ void main() {
   float rimShade = 0.0;
   if (u_contourCount > 1 && u_darkEdgeWidth > 0.0 && u_darkEdgeFactor > 0.0 &&
       abs(merged) / (sdfGradient * u_dpr) < u_darkEdgeWidth + edgeSoftness + 2.0 / u_dpr) {
-    // Use the same smooth-union weight as the silhouette.
-    float h = u_mergeRate > 0.0
-      ? clamp(0.5 + 0.5 * (distances.y - distances.x) / u_mergeRate, 0.0, 1.0)
-      : step(distances.x, distances.y);
-    if (u_showShape1 != 1) h = 0.0;
+    float h = circleBlendWeight(distances);
     vec2 localCircle = (gl_FragCoord.xy - u_resolution * 0.5) / u_dpr;
     vec2 circlePhase = doublePhase(localCircle, dot(localCircle, localCircle));
     vec2 rectanglePhase = rectangleContourPhase((gl_FragCoord.xy - u_mouseSpring) / u_dpr);
@@ -264,19 +282,8 @@ void main() {
     if (merged < 0.0) {
       float nmerged = -1.0 * (merged * u_resolution1x.y);
 
-      float x_R_ratio = 1.0 - nmerged / u_refThickness;
-      float thetaI = safeAsin(pow(x_R_ratio, 2.0));
-      float thetaT = safeAsin(1.0 / u_refFactor * sin(thetaI));
-      float edgeFactor = -1.0 * tan(thetaT - thetaI);
-      if (nmerged >= u_refThickness) {
-        edgeFactor = 0.0;
-      }
-
-      if (nmerged < u_refThickness) {
-        outColor = vec4(vec3(edgeFactor), 1.0);
-      } else {
-        outColor = vec4(vec3(0.0), 1.0);
-      }
+      float edgeFactor = refractionEdgeFactor(nmerged, refractionProfileWidth(distances));
+      outColor = vec4(vec3(edgeFactor), 1.0);
     } else {
       outColor = vec4(0.0);
     }
@@ -287,14 +294,7 @@ void main() {
       vec3 normalColor = vec2ToRgb(normal);
       float nmerged = -1.0 * (merged * u_resolution1x.y);
 
-      float x_R_ratio = 1.0 - nmerged / u_refThickness;
-      float thetaI = safeAsin(pow(x_R_ratio, 2.0));
-      float thetaT = safeAsin(1.0 / u_refFactor * sin(thetaI));
-      float edgeFactor = -1.0 * tan(thetaT - thetaI);
-      if (nmerged >= u_refThickness) {
-        edgeFactor = 0.0;
-      }
-
+      float edgeFactor = refractionEdgeFactor(nmerged, refractionProfileWidth(distances));
       outColor = vec4(normalColor * edgeFactor * u_dpr * length(normal), 1.0);
     } else {
       outColor = vec4(0.0);
@@ -311,14 +311,7 @@ void main() {
       vec2 normal = getNormal(p1, p2, gl_FragCoord.xy);
       float nmerged = -1.0 * (merged * u_resolution1x.y);
 
-      float x_R_ratio = 1.0 - nmerged / u_refThickness;
-      float thetaI = safeAsin(pow(x_R_ratio, 2.0));
-      float thetaT = safeAsin(1.0 / u_refFactor * sin(thetaI));
-      float edgeFactor = -1.0 * tan(thetaT - thetaI);
-      // Will have value > 0 inside of shape, force normalize here
-      if (nmerged >= u_refThickness) {
-        edgeFactor = 0.0;
-      }
+      float edgeFactor = refractionEdgeFactor(nmerged, refractionProfileWidth(distances));
 
       if (edgeFactor <= 0.0) {
         outColor = texture(u_blurredBg, v_uv);
@@ -346,15 +339,6 @@ void main() {
       vec2 normal = getNormal(p1, p2, gl_FragCoord.xy);
       float nmerged = -1.0 * (merged * u_resolution1x.y);
 
-      float x_R_ratio = 1.0 - nmerged / u_refThickness;
-      float thetaI = safeAsin(pow(x_R_ratio, 2.0));
-      float thetaT = safeAsin(1.0 / u_refFactor * sin(thetaI));
-      float edgeFactor = -1.0 * tan(thetaT - thetaI);
-      // Will have value > 0 inside of shape, force normalize here
-      if (nmerged >= u_refThickness) {
-        edgeFactor = 0.0;
-      }
-
       // other fresnel implements:
       // float r0 = pow((1.0 - u_refFactor) / (1.0 + u_refFactor), 2.0);
       // float fresnelFactor = r0 + (1.0 - r0) * pow(1.0 - cos(thetaI), 5.0);
@@ -380,9 +364,10 @@ void main() {
         1.0
       );
 
-      if (edgeFactor <= 0.0) {
+      if (nmerged >= u_refThickness || u_refFactor <= 1.0) {
         outColor = texture(u_blurredBg, v_uv);
       } else {
+        float edgeFactor = refractionEdgeFactor(nmerged, refractionProfileWidth(distances));
         vec4 blurredPixel = texture(
           u_blurredBg,
           v_uv -
@@ -406,15 +391,6 @@ void main() {
     if (merged < 0.0) {
       float nmerged = -1.0 * (merged * u_resolution1x.y);
 
-      float x_R_ratio = 1.0 - nmerged / u_refThickness;
-      float thetaI = safeAsin(pow(x_R_ratio, 2.0));
-      float thetaT = safeAsin(1.0 / u_refFactor * sin(thetaI));
-      float edgeFactor = -1.0 * tan(thetaT - thetaI);
-      // Will have value > 0 inside of shape, force normalize here
-      if (nmerged >= u_refThickness) {
-        edgeFactor = 0.0;
-      }
-
       float fresnelFactor = clamp(
         pow(
           1.0 +
@@ -437,7 +413,7 @@ void main() {
         1.0
       );
 
-      if (edgeFactor <= 0.0) {
+      if (nmerged >= u_refThickness || u_refFactor <= 1.0) {
         outColor = texture(u_blurredBg, v_uv);
         //
         // outColor = mix(
@@ -447,6 +423,7 @@ void main() {
         // );
         // outColor.a = 1.0;
       } else {
+        float edgeFactor = refractionEdgeFactor(nmerged, refractionProfileWidth(distances));
         vec2 normal = getNormal(p1, p2, gl_FragCoord.xy);
 
         float glareAngle = (vec2ToAngle(normalize(normal)) - PI / 4.0 + u_glareAngle) * 2.0;
@@ -520,20 +497,12 @@ void main() {
     if (merged < 0.005) {
       float nmerged = -1.0 * (merged * u_resolution1x.y);
 
-      // calculate refraction edge factor:
-      float x_R_ratio = 1.0 - nmerged / u_refThickness;
-      float thetaI = safeAsin(pow(x_R_ratio, 2.0));
-      float thetaT = safeAsin(1.0 / u_refFactor * sin(thetaI));
-      float edgeFactor = -1.0 * tan(thetaT - thetaI);
-      // Will have value > 0 inside of shape, force normalize here
-      if (nmerged >= u_refThickness) {
-        edgeFactor = 0.0;
-      }
-
-      if (edgeFactor <= 0.0) {
+      // Keep the material band for blur and lighting even when displacement vanishes early.
+      if (nmerged >= u_refThickness || u_refFactor <= 1.0) {
         outColor = texture(u_blurredBg, v_uv);
         outColor = mix(outColor, vec4(u_tint.r, u_tint.g, u_tint.b, 1.0), u_tint.a * 0.8);
       } else {
+        float edgeFactor = refractionEdgeFactor(nmerged, refractionProfileWidth(distances));
         // height of glass edge:
         // h = r - sqrt(r*r - x*x) // (0<=x<=r)
         float edgeH = nmerged / u_refThickness;
