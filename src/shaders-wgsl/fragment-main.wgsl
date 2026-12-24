@@ -249,6 +249,9 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
       // basic tint
       outColor = mix(blurredPixel, vec4f(u.u_tint.r, u.u_tint.g, u.u_tint.b, 1.0), u.u_tint.a * 0.8);
 
+      // Convert the per-device-pixel gradient to CSS pixels for lighting.
+      let normalStrength = length(normal) * u.u_dpr;
+
       // add fresnel
       let fresnelFactor = clamp(
         pow(
@@ -267,7 +270,7 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
       outColor = mix(
         outColor,
         vec4f(LCH_TO_SRGB(fresnelTintLCH), 1.0),
-        fresnelFactor * u.u_refFresnelFactor * 0.7 * length(normal)
+        fresnelFactor * u.u_refFresnelFactor * 0.7 * normalStrength
       );
 
       // add glare
@@ -302,7 +305,7 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
       glareTintLCH.y += 30.0 * glareAngleFactor * glareGeoFactor;
       glareTintLCH.x = clamp(glareTintLCH.x, 0.0, 120.0);
 
-      let glareWeight = glareAngleFactor * glareGeoFactor * length(normal);
+      let glareWeight = glareAngleFactor * glareGeoFactor * normalStrength;
       outColor = mix(
         outColor,
         vec4f(LCH_TO_SRGB(glareTintLCH), 1.0),
