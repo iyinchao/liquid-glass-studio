@@ -91,6 +91,7 @@ function App() {
   // Incrementing key forces React to remount the <canvas>, giving us a fresh element
   // with no prior context (needed because WebGL/WebGPU contexts are mutually exclusive)
   const [canvasKey, setCanvasKey] = useState(0);
+  const [rendererFailed, setRendererFailed] = useState(false);
   const [customMedia, setCustomMedia] = useState<{ url: string; type: 'image' | 'video' } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -454,6 +455,7 @@ function App() {
         state.gpuDevice = gpuDevice ?? null;
         state.rendererBackend = gpuDevice ? 'webgpu' : 'webgl';
         state.activeRenderer = renderer;
+        setRendererFailed(false);
       } catch (error) {
         if (cancelled || canvasRef.current !== canvasEl) return;
         if (gpuDevice) {
@@ -464,6 +466,7 @@ function App() {
           setCanvasKey((k) => k + 1);
         } else {
           console.error('Failed to create WebGL2 renderer:', error);
+          setRendererFailed(true);
         }
       }
     };
@@ -529,6 +532,7 @@ function App() {
           console.error('Failed to resize renderer:', error);
           renderer.dispose();
           stateRef.current.activeRenderer = null;
+          setRendererFailed(true);
           return;
         }
       }
@@ -797,6 +801,14 @@ function App() {
               } as CSSProperties
             }
           />
+          {rendererFailed && (
+            <div className={styles.rendererError} role="alert">
+              {lang['ui.rendererError']}
+              <button type="button" onClick={() => setCanvasKey((k) => k + 1)}>
+                {lang['ui.retry']}
+              </button>
+            </div>
+          )}
         </div>
       </ResizableWindow>
     </>
