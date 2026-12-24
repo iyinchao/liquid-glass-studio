@@ -95,14 +95,6 @@ class GPURenderPassObj {
     this.config = config;
     this.passType = detectPassType(config);
 
-    // Create vertex buffer (fullscreen quad)
-    const vertices = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
-    this.vertexBuffer = device.createBuffer({
-      size: vertices.byteLength,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-    device.queue.writeBuffer(this.vertexBuffer, 0, vertices);
-
     // Create bind group layout based on pass type
     this.bindGroupLayout = this.createBindGroupLayout();
 
@@ -132,6 +124,14 @@ class GPURenderPassObj {
       },
       primitive: { topology: 'triangle-strip' },
     });
+
+    // Create vertex buffer (fullscreen quad)
+    const vertices = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
+    this.vertexBuffer = device.createBuffer({
+      size: vertices.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.vertexBuffer, 0, vertices);
 
     this.frameBuffer = config.outputToScreen
       ? null
@@ -233,6 +233,32 @@ export class GPUMultiPassRenderer implements IMultiPassRenderer {
   // Placeholder 1x1 white texture for when no bg texture is available
   private placeholderTexture: GPUTexture;
 
+  static async create(canvas: HTMLCanvasElement, configs: RenderPassConfig[], device: GPUDevice) {
+    // Pipeline creation can return an invalid object without throwing.
+    // Pop all scopes before awaiting so another renderer can use the same device.
+    const scopes = ['validation', 'out-of-memory', 'internal'] as const;
+    let renderer: GPUMultiPassRenderer | undefined;
+    try {
+      let errors: (GPUError | null)[];
+      let pushed = 0;
+      try {
+        for (const filter of scopes) {
+          device.pushErrorScope(filter);
+          pushed++;
+        }
+        renderer = new GPUMultiPassRenderer(canvas, configs, device);
+      } finally {
+        errors = await Promise.all(Array.from({ length: pushed }, () => device.popErrorScope()));
+      }
+      const error = errors.find(Boolean);
+      if (error) throw new Error(error.message);
+      return renderer;
+    } catch (error) {
+      renderer?.dispose();
+      throw error;
+    }
+  }
+
   constructor(
     canvas: HTMLCanvasElement,
     configs: RenderPassConfig[],
@@ -271,10 +297,15 @@ export class GPUMultiPassRenderer implements IMultiPassRenderer {
       [1, 1],
     );
 
-    for (const cfg of configs) {
-      const pass = new GPURenderPassObj(device, cfg, this.canvasFormat, canvas.width, canvas.height);
-      this.passes.set(cfg.name, pass);
-      this.passesArray.push(pass);
+    try {
+      for (const cfg of configs) {
+        const pass = new GPURenderPassObj(device, cfg, this.canvasFormat, canvas.width, canvas.height);
+        this.passes.set(cfg.name, pass);
+        this.passesArray.push(pass);
+      }
+    } catch (error) {
+      this.dispose();
+      throw error;
     }
   }
 
