@@ -169,10 +169,10 @@ export const useLevaControls = ({
         },
         blurRadius: {
           label: lang['editor.blurRadius'],
-          min: 1,
+          min: 0,
           max: 200,
           step: 1,
-          value: 1,
+          value: 0,
         },
         blurEdge: {
           label: lang['editor.blurEdge'],
@@ -324,7 +324,7 @@ export const useLevaControls = ({
         },
       }, { collapsed: folderState.debugSettings }),
     }),
-    [langName, rendererOptions?.webgpuSupported],
+    [langName, rendererOptions?.webgpuSupported, containerRender.bgType],
   );
 
   useEffect(() => {

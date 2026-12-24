@@ -378,14 +378,14 @@ export class GPUMultiPassRenderer implements IMultiPassRenderer {
     uniforms: Record<string, any>,
     inputTextures: Record<string, GPUTexture>,
   ): GPUBindGroup {
-    // Blur uniform buffer: resolution(vec2f) + blurRadius(i32) + pad(i32) = 16 bytes
+    // Blur uniform buffer: resolution(vec2f) + blurRadius(i32) + dpr(f32) = 16 bytes
     const data = new ArrayBuffer(16);
     const f32 = new Float32Array(data);
     const i32 = new Int32Array(data);
     f32[0] = uniforms.u_resolution?.[0] ?? 0;
     f32[1] = uniforms.u_resolution?.[1] ?? 0;
-    i32[2] = uniforms.u_blurRadius ?? 1;
-    i32[3] = 0; // pad
+    i32[2] = uniforms.u_blurRadius ?? 0;
+    f32[3] = uniforms.u_dpr ?? 1;
 
     const uniformBuffer = this.device.createBuffer({
       size: 16,
@@ -535,7 +535,7 @@ export class GPUMultiPassRenderer implements IMultiPassRenderer {
     // u_showShape1 (offset 84)
     i32[21] = uniforms.u_showShape1 ?? 1;
     // u_blurRadius (offset 88)
-    i32[22] = uniforms.u_blurRadius ?? 1;
+    i32[22] = uniforms.u_blurRadius ?? 0;
     // u_blurEdge (offset 92)
     i32[23] = uniforms.u_blurEdge ?? 1;
     // u_tint (offset 96, vec4f aligned to 16 bytes)
