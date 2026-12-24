@@ -235,50 +235,50 @@ export class ShaderProgram {
   }
 }
 
+interface ColorAttachmentFormat {
+  internalFormat: number;
+  type: number;
+}
+
+function selectColorAttachmentFormat(gl: GL): ColorAttachmentFormat {
+  if (
+    gl.getExtension("EXT_color_buffer_float") ||
+    gl.getExtension("EXT_color_buffer_half_float")
+  ) {
+    return { internalFormat: gl.RGBA16F, type: gl.HALF_FLOAT };
+  }
+  return { internalFormat: gl.RGBA8, type: gl.UNSIGNED_BYTE };
+}
+
 // 帧缓冲区类
 export class FrameBuffer {
   private gl: GL;
   private fbo: WebGLFramebuffer;
   private texture: WebGLTexture;
   private depthTexture: WebGLTexture;
-  private width: number;
-  private height: number;
+  private width = -1;
+  private height = -1;
+  private colorFormat: ColorAttachmentFormat;
 
-  constructor(gl: GL, width: number, height: number) {
+  constructor(gl: GL, width: number, height: number, colorFormat?: ColorAttachmentFormat) {
     this.gl = gl;
-    this.width = width;
-    this.height = height;
+    this.colorFormat = colorFormat ?? selectColorAttachmentFormat(gl);
 
-    // 创建FBO和附件
-    const { fbo, texture, depthTexture } = this.createFramebuffer();
+    const fbo = gl.createFramebuffer();
+    const texture = gl.createTexture();
+    const depthTexture = gl.createTexture();
+    if (!fbo || !texture || !depthTexture) {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(texture);
+      gl.deleteTexture(depthTexture);
+      throw new Error("Failed to create framebuffer attachments");
+    }
     this.fbo = fbo;
     this.texture = texture;
     this.depthTexture = depthTexture;
-  }
 
-  private createFramebuffer() {
-    const gl = this.gl;
-
-    // 创建并绑定FBO
-    const fbo = gl.createFramebuffer();
-    if (!fbo) throw new Error("Failed to create framebuffer");
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-
-    // 创建颜色附件
-    const texture = gl.createTexture();
-    if (!texture) throw new Error("Failed to create texture");
+    this.bind();
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.RGBA16F,
-      this.width,
-      this.height,
-      0,
-      gl.RGBA,
-      gl.FLOAT,
-      null
-    );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -292,20 +292,7 @@ export class FrameBuffer {
     );
 
     // 创建深度附件
-    const depthTexture = gl.createTexture();
-    if (!depthTexture) throw new Error("Failed to create depth texture");
     gl.bindTexture(gl.TEXTURE_2D, depthTexture);
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.DEPTH_COMPONENT24,
-      this.width,
-      this.height,
-      0,
-      gl.DEPTH_COMPONENT,
-      gl.UNSIGNED_INT,
-      null
-    );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.framebufferTexture2D(
@@ -316,17 +303,12 @@ export class FrameBuffer {
       0
     );
 
-    // 检查FBO状态
-    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-    if (status !== gl.FRAMEBUFFER_COMPLETE) {
-      throw new Error(`Framebuffer is incomplete: ${status}`);
+    try {
+      this.resize(width, height);
+    } catch (error) {
+      this.dispose();
+      throw error;
     }
-
-    // 解绑
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-
-    return { fbo, texture, depthTexture };
   }
 
   public bind(): void {
@@ -345,38 +327,41 @@ export class FrameBuffer {
     return this.depthTexture;
   }
 
+  private allocateColor(width: number, height: number): number {
+    const gl = this.gl;
+    const { internalFormat, type } = this.colorFormat;
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, gl.RGBA, type, null);
+    return gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  }
+
   public resize(width: number, height: number): void {
-    this.width = width;
-    this.height = height;
+    if (this.width === width && this.height === height) return;
 
-    // 重新创建纹理附件
-    this.gl.bindTexture(this.gl.TEXTURE_2D, this.texture);
-    this.gl.texImage2D(
-      this.gl.TEXTURE_2D,
-      0,
-      this.gl.RGBA16F,
-      width,
-      height,
-      0,
-      this.gl.RGBA,
-      this.gl.FLOAT,
-      null
-    );
+    const gl = this.gl;
+    this.bind();
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, this.depthTexture);
+      gl.texImage2D(
+        gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, width, height, 0,
+        gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null
+      );
 
-    this.gl.bindTexture(this.gl.TEXTURE_2D, this.depthTexture);
-    this.gl.texImage2D(
-      this.gl.TEXTURE_2D,
-      0,
-      this.gl.DEPTH_COMPONENT24,
-      width,
-      height,
-      0,
-      this.gl.DEPTH_COMPONENT,
-      this.gl.UNSIGNED_INT,
-      null
-    );
-
-    this.gl.bindTexture(this.gl.TEXTURE_2D, null);
+      // 每次重新分配后都检查完整性，降级后沿用 RGBA8。
+      let status = this.allocateColor(width, height);
+      if (status !== gl.FRAMEBUFFER_COMPLETE && this.colorFormat.internalFormat !== gl.RGBA8) {
+        this.colorFormat = { internalFormat: gl.RGBA8, type: gl.UNSIGNED_BYTE };
+        status = this.allocateColor(width, height);
+      }
+      if (status !== gl.FRAMEBUFFER_COMPLETE) {
+        throw new Error(`Framebuffer is incomplete: ${status}`);
+      }
+      this.width = width;
+      this.height = height;
+    } finally {
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      this.unbind();
+    }
   }
 
   public dispose(): void {
@@ -391,22 +376,29 @@ export class FrameBuffer {
 export class RenderPass {
   private gl: GL;
   private program: ShaderProgram;
-  private frameBuffer: FrameBuffer | null;
+  private frameBuffer: FrameBuffer | null = null;
   private vao: WebGLVertexArrayObject;
   public config: RenderPassConfig;
 
   constructor(
     gl: GL,
     shaderSource: ShaderSource,
-    outputToScreen: boolean = false
+    outputToScreen: boolean = false,
+    colorFormat?: ColorAttachmentFormat
   ) {
     this.gl = gl;
     this.config = { name: "", shader: shaderSource };
     this.program = new ShaderProgram(gl, shaderSource);
-    this.frameBuffer = !outputToScreen
-      ? new FrameBuffer(gl, gl.canvas.width, gl.canvas.height)
-      : null;
-    this.vao = this.createVAO();
+    try {
+      if (!outputToScreen) {
+        this.frameBuffer = new FrameBuffer(gl, gl.canvas.width, gl.canvas.height, colorFormat);
+      }
+      this.vao = this.createVAO();
+    } catch (error) {
+      this.frameBuffer?.dispose();
+      this.program.dispose();
+      throw error;
+    }
   }
 
   private createVAO(): WebGLVertexArrayObject {
@@ -519,20 +511,22 @@ export class MultiPassRenderer {
     const gl = canvas.getContext("webgl2");
     if (!gl) throw new Error("WebGL 2 not supported");
 
-    // 检查浮点纹理扩展
-    const ext = gl.getExtension("EXT_color_buffer_float");
-    if (!ext) throw new Error("EXT_color_buffer_float not supported");
+    // Prefer RGBA16F when half-float/float color buffers are supported; otherwise fall back to RGBA8.
+    const colorFormat = selectColorAttachmentFormat(gl);
 
     this.gl = gl;
 
-    const passesArray: typeof this.passesArray = []
-    for (const [index, cfg] of configs.entries()) {
-      const pass = new RenderPass(gl, cfg.shader, cfg.outputToScreen);
-      pass.setConfig(cfg);
-      this.passes.set(cfg.name, pass);
-      passesArray[index] = pass;
+    try {
+      for (const cfg of configs) {
+        const pass = new RenderPass(gl, cfg.shader, cfg.outputToScreen, colorFormat);
+        pass.setConfig(cfg);
+        this.passes.set(cfg.name, pass);
+        this.passesArray.push(pass);
+      }
+    } catch (error) {
+      this.dispose();
+      throw error;
     }
-    this.passesArray = passesArray;
   }
 
   public resize(width: number, height: number): void {
@@ -617,6 +611,7 @@ export class MultiPassRenderer {
       pass.dispose();
     });
     this.passes.clear();
+    this.passesArray = [];
     this.clearAllUniforms();
 
     // 解绑当前绑定的任何缓冲区

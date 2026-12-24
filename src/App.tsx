@@ -91,6 +91,7 @@ function App() {
   // Incrementing key forces React to remount the <canvas>, giving us a fresh element
   // with no prior context (needed because WebGL/WebGPU contexts are mutually exclusive)
   const [canvasKey, setCanvasKey] = useState(0);
+  const [rendererFailed, setRendererFailed] = useState(false);
   const [customMedia, setCustomMedia] = useState<{ url: string; type: 'image' | 'video' } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -390,15 +391,15 @@ function App() {
     }
     canvasRef.current.width = Math.max(1, Math.round(canvasInfo.width * canvasInfo.dpr));
     canvasRef.current.height = Math.max(1, Math.round(canvasInfo.height * canvasInfo.dpr));
-  }, [canvasInfo]);
+  }, [canvasInfo, canvasKey]);
 
-  // Sync rendererBackend to stateRef
-  stateRef.current.rendererBackend = rendererBackend;
+  const controlsAPIRef = useRef(controlsAPI);
+  controlsAPIRef.current = controlsAPI;
+
+  const gpuDevice = rendererBackend === 'webgpu' ? webgpuDetect?.device : undefined;
 
   // Helper: create WebGL renderer
   const createWebGLRenderer = useCallback((canvasEl: HTMLCanvasElement) => {
-    const gl = canvasEl.getContext('webgl2');
-    if (!gl) return null;
     return new MultiPassRenderer(canvasEl, [
       { name: 'bgPass', shader: { vertex: VertexShader, fragment: FragmentBgShader } },
       { name: 'vBlurPass', shader: { vertex: VertexShader, fragment: FragmentBgVblurShader }, inputs: { u_prevPassTexture: 'bgPass' } },
@@ -409,7 +410,7 @@ function App() {
 
   // Helper: create WebGPU renderer
   const createWebGPURenderer = useCallback((canvasEl: HTMLCanvasElement, device: GPUDevice) => {
-    return new GPUMultiPassRenderer(canvasEl, [
+    return GPUMultiPassRenderer.create(canvasEl, [
       { name: 'bgPass', shader: { vertex: WgslVertex, fragment: WgslFragBg } },
       { name: 'vBlurPass', shader: { vertex: WgslVertex, fragment: WgslFragVblur }, inputs: { u_prevPassTexture: 'bgPass' } },
       { name: 'hBlurPass', shader: { vertex: WgslVertex, fragment: WgslFragHblur }, inputs: { u_prevPassTexture: 'vBlurPass' } },
@@ -422,21 +423,8 @@ function App() {
   useEffect(() => {
     if (!canvasRef.current) return;
 
-    // Dispose old renderer
-    if (stateRef.current.activeRenderer) {
-      stateRef.current.activeRenderer.dispose();
-      stateRef.current.activeRenderer = null;
-    }
-
-    // Clear old texture (it's tied to old context)
-    stateRef.current.bgTexture = null;
-    stateRef.current.bgTextureReady = false;
-    // Force the render loop to re-detect bgTextureUrl change and reload the texture.
-    // Save and restore via a microtask so the render loop sees a null→url transition.
-    const savedBgTextureUrl = stateRef.current.bgTextureUrl;
-    const savedBgTextureType = stateRef.current.bgTextureType;
-    stateRef.current.bgTextureUrl = null;
-    stateRef.current.bgTextureType = null;
+    const state = stateRef.current;
+    let cancelled = false;
 
     const canvasEl = canvasRef.current;
 
@@ -454,53 +442,51 @@ function App() {
     };
     canvasEl.addEventListener('pointermove', onPointerMove);
 
-    if (rendererBackend === 'webgpu' && webgpuDetect?.supported && webgpuDetect.device) {
-      stateRef.current.gpuDevice = webgpuDetect.device;
+    const initialize = async () => {
       try {
-        const renderer = createWebGPURenderer(canvasEl, webgpuDetect.device);
-        stateRef.current.activeRenderer = renderer;
-      } catch (e) {
-        console.error('Failed to create WebGPU renderer, falling back to WebGL:', e);
-        const renderer = createWebGLRenderer(canvasEl);
-        stateRef.current.activeRenderer = renderer;
+        const renderer = gpuDevice
+          ? await createWebGPURenderer(canvasEl, gpuDevice)
+          : createWebGLRenderer(canvasEl);
+        // The user may have switched renderers while WebGPU was validating.
+        if (cancelled || canvasRef.current !== canvasEl) {
+          renderer.dispose();
+          return;
+        }
+        state.gpuDevice = gpuDevice ?? null;
+        state.rendererBackend = gpuDevice ? 'webgpu' : 'webgl';
+        state.activeRenderer = renderer;
+        setRendererFailed(false);
+      } catch (error) {
+        if (cancelled || canvasRef.current !== canvasEl) return;
+        if (gpuDevice) {
+          console.error('Failed to create WebGPU renderer, falling back to WebGL:', error);
+          // A canvas with a WebGPU context cannot be reused for WebGL2.
+          controlsAPIRef.current({ renderer: ['webgl'] });
+          setRendererBackend('webgl');
+          setCanvasKey((k) => k + 1);
+        } else {
+          console.error('Failed to create WebGL2 renderer:', error);
+          setRendererFailed(true);
+        }
       }
-    } else {
-      stateRef.current.gpuDevice = null;
-      const renderer = createWebGLRenderer(canvasEl);
-      stateRef.current.activeRenderer = renderer;
-    }
-
-    // The new canvas (from key change) starts at default 300x150.
-    // Apply current canvasInfo dimensions and force a renderer resize.
-    const ci = stateRef.current.canvasInfo;
-    canvasEl.width = Math.max(1, Math.round(ci.width * ci.dpr));
-    canvasEl.height = Math.max(1, Math.round(ci.height * ci.dpr));
-    if (stateRef.current.activeRenderer) {
-      const w = canvasEl.width;
-      const h = canvasEl.height;
-      if (stateRef.current.rendererBackend === 'webgl') {
-        const gl = canvasEl.getContext('webgl2');
-        gl?.viewport(0, 0, w, h);
-      }
-      stateRef.current.activeRenderer.resize(w, h);
-      stateRef.current.activeRenderer.setUniform('u_resolution', [w, h]);
-    }
-
-    // Restore the background texture URL so the render loop detects the
-    // null→url transition on the next frame and reloads the texture.
-    requestAnimationFrame(() => {
-      stateRef.current.bgTextureUrl = savedBgTextureUrl;
-      stateRef.current.bgTextureType = savedBgTextureType;
-    });
+    };
+    void initialize();
 
     return () => {
+      cancelled = true;
       canvasEl.removeEventListener('pointermove', onPointerMove);
+      state.activeRenderer?.dispose();
+      state.activeRenderer = null;
+      state.gpuDevice = null;
+      state.bgTexture = null;
+      state.bgTextureReady = false;
     };
-  }, [rendererBackend, canvasKey, webgpuDetect, createWebGLRenderer, createWebGPURenderer]);
+  }, [canvasKey, gpuDevice, createWebGLRenderer, createWebGPURenderer]);
 
   useEffect(() => {
     let raf: number | null = null;
     const lastState = {
+      renderer: null as IMultiPassRenderer | null,
       canvasInfo: null as typeof canvasInfo | null,
       controls: null as typeof controls | null,
       bgTextureType: null as typeof stateRef.current.bgTextureType,
@@ -525,8 +511,10 @@ function App() {
       const renderWidth = canvasEl.width;
       const renderHeight = canvasEl.height;
       const textureUrl = stateRef.current.bgTextureUrl;
+      const rendererChanged = renderer !== lastState.renderer;
 
       if (
+        rendererChanged ||
         !lastState.canvasInfo ||
         lastState.canvasInfo.width !== canvasInfo.width ||
         lastState.canvasInfo.height !== canvasInfo.height ||
@@ -538,12 +526,19 @@ function App() {
             gl.viewport(0, 0, renderWidth, renderHeight);
           }
         }
-        renderer.resize(renderWidth, renderHeight);
-        renderer.setUniform('u_resolution', [renderWidth, renderHeight]);
+        try {
+          renderer.resize(renderWidth, renderHeight);
+        } catch (error) {
+          console.error('Failed to resize renderer:', error);
+          renderer.dispose();
+          stateRef.current.activeRenderer = null;
+          setRendererFailed(true);
+          return;
+        }
       }
 
-      // Texture management
-      if (textureUrl !== lastState.bgTextureUrl) {
+      // Reload the same background on a new context, even if the URL didn't change.
+      if (rendererChanged || textureUrl !== lastState.bgTextureUrl) {
         if (lastState.bgTextureType === 'video') {
           if (lastState.controls?.bgType !== undefined) {
             stateRef.current.bgVideoEls.get(lastState.controls.bgType)?.pause();
@@ -562,26 +557,28 @@ function App() {
           }
         } else {
           if (stateRef.current.bgTextureType === 'image') {
-            const rafId = requestAnimationFrame(() => { stateRef.current.bgTextureReady = false; });
+            stateRef.current.bgTextureReady = false;
             if (backend === 'webgl') {
               const gl = canvasEl.getContext('webgl2');
               if (gl) {
                 loadTextureFromURL(gl, textureUrl).then(({ texture, ratio }) => {
-                  if (stateRef.current.bgTextureUrl === textureUrl) {
-                    cancelAnimationFrame(rafId);
+                  if (stateRef.current.activeRenderer === renderer && stateRef.current.bgTextureUrl === textureUrl) {
                     stateRef.current.bgTexture = texture;
                     stateRef.current.bgTextureRatio = ratio;
                     stateRef.current.bgTextureReady = true;
+                  } else {
+                    gl.deleteTexture(texture);
                   }
                 });
               }
             } else if (stateRef.current.gpuDevice) {
               gpuLoadTextureFromURL(stateRef.current.gpuDevice, textureUrl).then(({ texture, ratio }) => {
-                if (stateRef.current.bgTextureUrl === textureUrl) {
-                  cancelAnimationFrame(rafId);
+                if (stateRef.current.activeRenderer === renderer && stateRef.current.bgTextureUrl === textureUrl) {
                   stateRef.current.bgTexture = texture;
                   stateRef.current.bgTextureRatio = ratio;
                   stateRef.current.bgTextureReady = true;
+                } else {
+                  texture.destroy();
                 }
               });
             }
@@ -599,6 +596,7 @@ function App() {
           }
         }
       }
+      lastState.renderer = renderer;
       lastState.controls = stateRef.current.controls;
       lastState.bgTextureType = stateRef.current.bgTextureType;
       lastState.canvasInfo = canvasInfo;
@@ -619,7 +617,7 @@ function App() {
             }
           } else if (stateRef.current.gpuDevice) {
             gpuUpdateVideoTexture(stateRef.current.gpuDevice, stateRef.current.bgTexture as GPUTexture, videoEl).then((info) => {
-              if (info) {
+              if (info && stateRef.current.activeRenderer === renderer && stateRef.current.bgTextureUrl === textureUrl) {
                 stateRef.current.bgTexture = info.texture;
                 stateRef.current.bgTextureRatio = info.ratio;
                 stateRef.current.bgTextureReady = true;
@@ -803,6 +801,14 @@ function App() {
               } as CSSProperties
             }
           />
+          {rendererFailed && (
+            <div className={styles.rendererError} role="alert">
+              {lang['ui.rendererError']}
+              <button type="button" onClick={() => setCanvasKey((k) => k + 1)}>
+                {lang['ui.retry']}
+              </button>
+            </div>
+          )}
         </div>
       </ResizableWindow>
     </>

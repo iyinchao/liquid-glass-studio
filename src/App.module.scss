@@ -54,9 +54,50 @@
 }
 
 .canvasContainer {
+  position: relative;
   width: 100%;
   height: 100%;
   overflow: hidden;
+}
+
+.rendererError {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  background: var(--bg-color);
+  color: white;
+  font-size: 14px;
+  text-align: center;
+
+  button {
+    padding: 6px 16px;
+    border: 1px solid rgba(white, 0.25);
+    border-radius: 6px;
+    background: var(--bg-color-fore);
+    color: inherit;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      transform 80ms ease;
+
+    &:hover {
+      background-color: #595968;
+      border-color: rgba(white, 0.45);
+    }
+
+    &:active {
+      background-color: #3b3b49;
+      border-color: rgba(white, 0.3);
+      transform: translateY(1px);
+      transition-duration: 0ms;
+    }
+  }
 }
 
 .canvas {
