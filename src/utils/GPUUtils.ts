@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { IMultiPassRenderer, RenderPassConfig } from './RendererInterface';
+import { generateBackdropMipmaps } from './gpuMipmaps';
 
 // ---- GPU Framebuffer ----
 
@@ -653,6 +654,7 @@ export async function gpuLoadTextureFromURL(
   const texture = device.createTexture({
     size: [w, h],
     format: 'rgba8unorm',
+    mipLevelCount: Math.floor(Math.log2(Math.max(w, h))) + 1,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
   });
 
@@ -663,6 +665,7 @@ export async function gpuLoadTextureFromURL(
   );
 
   bitmap.close();
+  generateBackdropMipmaps(device, texture);
 
   return { texture, ratio: w / h };
 }
