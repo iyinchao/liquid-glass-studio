@@ -618,8 +618,10 @@ void main() {
         vec3 glareTintLCH = SRGB_TO_LCH(
           mix(blurredPixel.rgb, vec3(u_tint.r, u_tint.g, u_tint.b), u_tint.a * 0.5)
         );
+        float glareChromaGain =
+          smoothstep(0.0, 5.0, glareTintLCH.y) * (1.0 - smoothstep(70.0, 100.0, glareTintLCH.x));
         glareTintLCH.x += 150.0 * glareAngleFactor * glareGeoFactor;
-        glareTintLCH.y += 30.0 * glareAngleFactor * glareGeoFactor;
+        glareTintLCH.y += 30.0 * glareAngleFactor * glareGeoFactor * glareChromaGain;
         glareTintLCH.x = clamp(glareTintLCH.x, 0.0, 120.0);
 
         float glareWeight = glareAngleFactor * glareGeoFactor * length(normal);
