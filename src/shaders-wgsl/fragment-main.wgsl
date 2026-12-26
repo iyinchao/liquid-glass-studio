@@ -152,7 +152,8 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
   let p2 = (vec2f(0.0) - u.u_mouseSpring) / u.u_resolution.y;
   // merged shape
   let distances = shapeDistances(p1, p2, pixel);
-  let merged = smin(distances.x, distances.y, u.u_mergeRate);
+  let mergeRate = effectiveMergeRate();
+  let merged = smin(distances.x, distances.y, mergeRate);
 
 
   // Derivatives must be evaluated before the per-pixel branches.
@@ -166,8 +167,8 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
       abs(merged) / (sdfGradient * u.u_dpr) < u.u_darkEdgeWidth + edgeSoftness + 2.0 / u.u_dpr) {
     // Use the same smooth-union weight as the silhouette.
     var h = step(distances.x, distances.y);
-    if (u.u_mergeRate > 0.0) {
-      h = clamp(0.5 + 0.5 * (distances.y - distances.x) / u.u_mergeRate, 0.0, 1.0);
+    if (mergeRate > 0.0) {
+      h = clamp(0.5 + 0.5 * (distances.y - distances.x) / mergeRate, 0.0, 1.0);
     }
     if (u.u_showShape1 != 1) { h = 0.0; }
     let localCircle = (pixel - u.u_resolution * 0.5) / u.u_dpr;
