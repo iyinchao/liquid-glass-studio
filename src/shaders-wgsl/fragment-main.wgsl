@@ -159,6 +159,7 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
   // Their magnitude keeps the radial border width in CSS pixels.
   let sdfGradientVector = vec2f(dpdx(merged), -dpdy(merged));
   let sdfGradient = max(length(sdfGradientVector), 0.000001);
+  let silhouetteAA = 0.75 * sdfGradient;
   let insideDistance = max(-merged / (sdfGradient * u.u_dpr), 0.0);
   let edgeSoftness = max(u.u_darkEdgeSoftness, 0.5 / u.u_dpr);
   var rimShade = 0.0;
@@ -207,7 +208,7 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
 
   var outColor: vec4f;
 
-  if (merged < 0.005) {
+  if (merged < max(0.005, silhouetteAA * 2.0)) {
     let nmerged = -1.0 * (merged * u_resolution1x.y);
 
     // calculate refraction edge factor
@@ -317,7 +318,7 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
   outColor = vec4f(outColor.rgb * (1.0 - darkEdgeOpacity), outColor.a);
 
   // Share the silhouette coverage with the bright rim, including its antialiasing fringe.
-  outColor = mix(outColor, textureSampleLevel(u_bg, u_sampler, v_uv, 0.0), smoothstep(-0.001, 0.001, merged));
+  outColor = mix(outColor, textureSampleLevel(u_bg, u_sampler, v_uv, 0.0), smoothstep(-silhouetteAA, silhouetteAA, merged));
 
   return outColor;
 }
