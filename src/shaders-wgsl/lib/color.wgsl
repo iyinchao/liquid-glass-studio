@@ -1,6 +1,12 @@
-// ---- Color space functions (sRGB <-> LCH via Lab) ----
+// ---- Color space functions (HSV / sRGB <-> LCH via Lab) ----
 // Pure helper functions — meant to be `#include`d into a WGSL shader module.
 // Mirrors src/shaders/lib/color.glsl for the WebGPU backend.
+
+fn hsv2rgb(c: vec3f) -> vec3f {
+  let K = vec4f(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+  let p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, vec3f(0.0), vec3f(1.0)), c.y);
+}
 
 const D65_WHITE: vec3f = vec3f(0.95045592705, 1.0, 1.08905775076);
 

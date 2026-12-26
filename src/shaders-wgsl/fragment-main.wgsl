@@ -1,5 +1,5 @@
 // Main glass effect composition shader for WebGPU
-// Ported from fragment-main.glsl (STEP==9 branch only)
+// Ported from fragment-main.glsl (supports debug render steps 0..9)
 
 const PI: f32 = 3.14159265359;
 const N_R: f32 = 0.98; // 1.0 - 0.02
@@ -47,7 +47,7 @@ struct Uniforms {
   u_darkEdgeRange: f32,
   u_contourCount: i32,
   u_darkEdgeLighting: f32,
-  _contourPad: i32,
+  u_step: i32,
   u_cornerHorizontal: vec4f,
   u_cornerVertical: vec4f,
   u_contourPoints: array<vec4f, 128>,
@@ -87,6 +87,11 @@ fn vec2ToAngle(v: vec2f) -> f32 {
   var angle = atan2(v.y, v.x);
   if (angle < 0.0) { angle += 2.0 * PI; }
   return angle;
+}
+
+fn vec2ToRgb(v: vec2f) -> vec3f {
+  let hue = vec2ToAngle(v) / (2.0 * PI);
+  return hsv2rgb(vec3f(hue, 1.0, 1.0));
 }
 
 // ---- Texture dispersion ----
@@ -207,6 +212,180 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
 
   var outColor: vec4f;
 
+  // step 0: raw SDF field
+  if (u.u_step <= 0) {
+    let px = 2.0 / u.u_resolution.y;
+    var col = select(vec3f(1.0) * -merged * 2.0, vec3f(1.0) * merged, merged > 0.0);
+    col *= 3.0;
+    col = mix(
+      col,
+      vec3f(1.0),
+      1.0 - smoothstep(0.5 / u_resolution1x.y - px, 0.5 / u_resolution1x.y + px, abs(merged))
+    );
+    outColor = vec4f(col, 1.0);
+  // step 1: signed distance isolines
+  } else if (u.u_step <= 1) {
+    let px = 2.0 / u.u_resolution.y;
+    var col = select(vec3f(0.65, 0.85, 1.0), vec3f(0.9, 0.6, 0.3), merged > 0.0);
+    col *= 1.0 - exp(-0.03 * abs(merged) * u_resolution1x.y);
+    col *= 0.6 + 0.4 * smoothstep(-0.5, 0.5, cos(0.25 * abs(merged) * u_resolution1x.y * 2.0));
+    col = mix(
+      col,
+      vec3f(1.0),
+      1.0 - smoothstep(1.5 / u_resolution1x.y - px, 1.5 / u_resolution1x.y + px, abs(merged))
+    );
+    outColor = vec4f(col, 1.0);
+  // step 2: SDF normals
+  } else if (u.u_step <= 2) {
+    if (merged < 0.0) {
+      let normal = getNormal(p1, p2, pixel);
+      let normalColor = vec2ToRgb(normal);
+      let l = clamp(length(normal), 0.0, 1.0);
+      outColor = vec4f(normalColor * l, 1.0);
+    } else {
+      outColor = vec4f(0.0, 0.0, 0.0, 1.0);
+    }
+  // step 3: refraction edge factor
+  } else if (u.u_step <= 3) {
+    if (merged < 0.0) {
+      let nmerged = -1.0 * (merged * u_resolution1x.y);
+      let x_R_ratio = 1.0 - nmerged / u.u_refThickness;
+      let thetaI = safeAsin(x_R_ratio * x_R_ratio);
+      let thetaT = safeAsin(1.0 / u.u_refFactor * sin(thetaI));
+      var edgeFactor = -1.0 * tan(thetaT - thetaI);
+      if (nmerged >= u.u_refThickness) {
+        edgeFactor = 0.0;
+      }
+      outColor = vec4f(vec3f(edgeFactor), 1.0);
+    } else {
+      outColor = vec4f(0.0, 0.0, 0.0, 1.0);
+    }
+  // step 4: edge factor weighted by normal
+  } else if (u.u_step <= 4) {
+    if (merged < 0.0) {
+      let normal = getNormal(p1, p2, pixel);
+      let normalColor = vec2ToRgb(normal);
+      let nmerged = -1.0 * (merged * u_resolution1x.y);
+      let x_R_ratio = 1.0 - nmerged / u.u_refThickness;
+      let thetaI = safeAsin(x_R_ratio * x_R_ratio);
+      let thetaT = safeAsin(1.0 / u.u_refFactor * sin(thetaI));
+      var edgeFactor = -1.0 * tan(thetaT - thetaI);
+      if (nmerged >= u.u_refThickness) {
+        edgeFactor = 0.0;
+      }
+      outColor = vec4f(normalColor * edgeFactor * u.u_dpr * length(normal), 1.0);
+    } else {
+      outColor = vec4f(0.0, 0.0, 0.0, 1.0);
+    }
+  // step 5: blur mask
+  } else if (u.u_step <= 5) {
+    if (merged < 0.0) {
+      outColor = textureSampleLevel(u_blurredBg, u_sampler, v_uv, 0.0);
+    } else {
+      outColor = textureSampleLevel(u_bg, u_sampler, v_uv, 0.0);
+    }
+  // step 6: refraction only
+  } else if (u.u_step <= 6) {
+    if (merged < 0.0) {
+      let normal = getNormal(p1, p2, pixel);
+      let nmerged = -1.0 * (merged * u_resolution1x.y);
+      let x_R_ratio = 1.0 - nmerged / u.u_refThickness;
+      let thetaI = safeAsin(x_R_ratio * x_R_ratio);
+      let thetaT = safeAsin(1.0 / u.u_refFactor * sin(thetaI));
+      var edgeFactor = -1.0 * tan(thetaT - thetaI);
+      if (nmerged >= u.u_refThickness) {
+        edgeFactor = 0.0;
+      }
+      if (edgeFactor <= 0.0) {
+        outColor = textureSampleLevel(u_blurredBg, u_sampler, v_uv, 0.0);
+      } else {
+        let refOffset = -normal * edgeFactor * u.u_refDistance * u.u_dpr * vec2f(
+          u.u_resolution.y / (u_resolution1x.x * u.u_dpr),
+          1.0
+        );
+        outColor = textureSampleLevel(u_blurredBg, u_sampler, v_uv + vec2f(refOffset.x, -refOffset.y), 0.0);
+      }
+    } else {
+      outColor = textureSampleLevel(u_bg, u_sampler, v_uv, 0.0);
+    }
+  // step 7: refraction + Fresnel
+  } else if (u.u_step <= 7) {
+    if (merged < 0.0) {
+      let normal = getNormal(p1, p2, pixel);
+      let nmerged = -1.0 * (merged * u_resolution1x.y);
+      let x_R_ratio = 1.0 - nmerged / u.u_refThickness;
+      let thetaI = safeAsin(x_R_ratio * x_R_ratio);
+      let thetaT = safeAsin(1.0 / u.u_refFactor * sin(thetaI));
+      var edgeFactor = -1.0 * tan(thetaT - thetaI);
+      if (nmerged >= u.u_refThickness) {
+        edgeFactor = 0.0;
+      }
+      let fresnelBase = clamp(
+        1.0 + merged * u_resolution1x.y / 1500.0 * pow(500.0 / max(u.u_refFresnelRange, 0.0001), 2.0) + u.u_refFresnelHardness,
+        0.0,
+        1.0
+      );
+      let fresnelFactor = pow(fresnelBase, 5.0);
+      if (edgeFactor <= 0.0) {
+        outColor = textureSampleLevel(u_blurredBg, u_sampler, v_uv, 0.0);
+      } else {
+        let refOffset = -normal * edgeFactor * u.u_refDistance * u.u_dpr * vec2f(
+          u.u_resolution.y / (u_resolution1x.x * u.u_dpr),
+          1.0
+        );
+        let blurredPixel = textureSampleLevel(u_blurredBg, u_sampler, v_uv + vec2f(refOffset.x, -refOffset.y), 0.0);
+        outColor = mix(blurredPixel, vec4f(1.0), fresnelFactor * u.u_refFresnelFactor * 0.7);
+      }
+    } else {
+      outColor = textureSampleLevel(u_bg, u_sampler, v_uv, 0.0);
+    }
+  // step 8: refraction + Fresnel + glare
+  } else if (u.u_step <= 8) {
+    if (merged < 0.0) {
+      let nmerged = -1.0 * (merged * u_resolution1x.y);
+      let x_R_ratio = 1.0 - nmerged / u.u_refThickness;
+      let thetaI = safeAsin(x_R_ratio * x_R_ratio);
+      let thetaT = safeAsin(1.0 / u.u_refFactor * sin(thetaI));
+      var edgeFactor = -1.0 * tan(thetaT - thetaI);
+      if (nmerged >= u.u_refThickness) {
+        edgeFactor = 0.0;
+      }
+      let fresnelBase = clamp(
+        1.0 + merged * u_resolution1x.y / 1500.0 * pow(500.0 / max(u.u_refFresnelRange, 0.0001), 2.0) + u.u_refFresnelHardness,
+        0.0,
+        1.0
+      );
+      let fresnelFactor = pow(fresnelBase, 5.0);
+      let glareBase = clamp(
+        1.0 + merged * u_resolution1x.y / 1500.0 * pow(500.0 / max(u.u_glareRange, 0.0001), 2.0) + u.u_glareHardness,
+        0.0,
+        1.0
+      );
+      let glareGeoFactor = pow(glareBase, 5.0);
+      if (edgeFactor <= 0.0) {
+        outColor = textureSampleLevel(u_blurredBg, u_sampler, v_uv, 0.0);
+      } else {
+        let normal = getNormal(p1, p2, pixel);
+        let glareAngle = (vec2ToAngle(safeNormalize(normal)) - PI / 4.0 + u.u_glareAngle) * 2.0;
+        var glareFarside: i32 = 0;
+        if ((glareAngle > PI * (2.0 - 0.5) && glareAngle < PI * (4.0 - 0.5)) || glareAngle < PI * (0.0 - 0.5)) {
+          glareFarside = 1;
+        }
+        let sideMul = select(1.2, 0.8, glareFarside == 1);
+        var glareAngleFactor = (0.5 + sin(glareAngle) * 0.5) * sideMul * u.u_glareFactor;
+        glareAngleFactor = clamp(pow(glareAngleFactor, 0.3 + u.u_glareConvergence * 1.5), 0.0, 1.0);
+        let refOffset = -normal * edgeFactor * u.u_refDistance * u.u_dpr * vec2f(
+          u.u_resolution.y / (u_resolution1x.x * u.u_dpr),
+          1.0
+        );
+        outColor = textureSampleLevel(u_blurredBg, u_sampler, v_uv + vec2f(refOffset.x, -refOffset.y), 0.0);
+        outColor = mix(outColor, vec4f(1.0), fresnelFactor * u.u_refFresnelFactor * 0.7);
+        outColor = mix(outColor, vec4f(1.0), glareAngleFactor * glareGeoFactor);
+      }
+    } else {
+      outColor = textureSampleLevel(u_bg, u_sampler, v_uv, 0.0);
+    }
+  } else {
   if (merged < 0.005) {
     let nmerged = -1.0 * (merged * u_resolution1x.y);
 
@@ -318,6 +497,7 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
 
   // Share the silhouette coverage with the bright rim, including its antialiasing fringe.
   outColor = mix(outColor, textureSampleLevel(u_bg, u_sampler, v_uv, 0.0), smoothstep(-0.001, 0.001, merged));
+  }
 
   return outColor;
 }
