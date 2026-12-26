@@ -46,14 +46,6 @@ float halfColor(vec2 uv) {
   }
 }
 
-#include './lib/sdf.glsl'
-
-float sdgMin(float a, float b) {
-  return a < b
-    ? a
-    : b;
-}
-
 // 输入：原始 uv、canvas 宽高比、纹理宽高比
 // 输出：变换后的 uv，可直接用于 texture 采样
 vec2 getCoverUV(vec2 uv, float canvasAspect, float textureAspect) {
@@ -70,7 +62,6 @@ vec2 getCoverUV(vec2 uv, float canvasAspect, float textureAspect) {
 }
 
 void main() {
-  vec2 u_resolution1x = u_resolution.xy / u_dpr;
   // float chessboardBg = chessboard(gl_FragCoord.xy, 14.0);
   vec3 bgColor = vec3(1.0);
 
@@ -102,21 +93,5 @@ void main() {
   // float chessboardBg = 1.0 - chessboard(gl_FragCoord.xy / u_dpr, 10.0) / 4.0;
   // float halfColorBg = halfColor(gl_FragCoord.xy / u_resolution);
 
-  // draw shadow
-  // center of shape 1
-  vec2 p1 =
-    (vec2(0, 0) -
-      u_resolution.xy * 0.5 +
-      vec2(u_shadowPosition.x * u_dpr, u_shadowPosition.y * u_dpr)) /
-    u_resolution.y;
-  // center of shape 2
-  vec2 p2 =
-    (vec2(0, 0) - u_mouseSpring + vec2(u_shadowPosition.x * u_dpr, u_shadowPosition.y * u_dpr)) /
-    u_resolution.y;
-  // merged shape
-  float merged = mainSDF(p1, p2, gl_FragCoord.xy);
-
-  float shadow = exp(-1.0 / u_shadowExpand * abs(merged) * u_resolution1x.y) * 0.6 * u_shadowFactor;
-
-  fragColor = vec4(bgColor - vec3(shadow), 1.0);
+  fragColor = vec4(bgColor, 1.0);
 }

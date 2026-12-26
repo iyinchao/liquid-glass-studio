@@ -45,6 +45,9 @@ uniform float u_glareHardness;
 uniform float u_glareAngle;
 uniform int u_blurEdge;
 uniform int u_showShape1;
+uniform float u_shadowExpand;
+uniform float u_shadowFactor;
+uniform vec2 u_shadowPosition;
 
 uniform int STEP;
 
@@ -160,6 +163,20 @@ vec2 rectangleContourPhase(vec2 pixel) {
 // Double-angle vectors encode the two opposite highlight peaks without a 0/2PI seam.
 vec2 doublePhase(vec2 v, float denominator) {
   return vec2(v.x * v.x - v.y * v.y, 2.0 * v.x * v.y) / max(denominator, 1e-12);
+}
+
+vec3 applyBackdropShadow(vec3 bgRgb, vec2 pixel, vec2 u_resolution1x) {
+  if (u_shadowFactor <= 0.0) return bgRgb;
+  vec2 sp1 =
+    (vec2(0.0) - u_resolution.xy * 0.5 + u_shadowPosition * u_dpr) / u_resolution.y;
+  vec2 sp2 =
+    (vec2(0.0) - u_mouseSpring + u_shadowPosition * u_dpr) / u_resolution.y;
+  float shadowMerged = mainSDF(sp1, sp2, pixel);
+  float shadow =
+    exp(-1.0 / u_shadowExpand * max(shadowMerged, 0.0) * u_resolution1x.y) *
+    0.6 *
+    u_shadowFactor;
+  return max(bgRgb - vec3(shadow), 0.0);
 }
 
 void main() {
@@ -629,15 +646,24 @@ void main() {
           glareWeight
         );
       }
+      // The transparent angular plateau reproduces the original highlight exactly.
+      outColor.rgb *= 1.0 - darkEdgeOpacity;
+
+      // Share the silhouette coverage with the bright rim, including its antialiasing fringe.
+      float outsideAlpha = smoothstep(-0.001, 0.001, merged);
+      if (outsideAlpha > 0.0) {
+        vec4 bgWithShadow = vec4(
+          applyBackdropShadow(texture(u_bg, v_uv).rgb, gl_FragCoord.xy, u_resolution1x),
+          1.0
+        );
+        outColor = mix(outColor, bgWithShadow, outsideAlpha);
+      }
     } else {
-      outColor = texture(u_bg, v_uv);
+      outColor = vec4(
+        applyBackdropShadow(texture(u_bg, v_uv).rgb, gl_FragCoord.xy, u_resolution1x),
+        1.0
+      );
     }
-
-    // The transparent angular plateau reproduces the original highlight exactly.
-    outColor.rgb *= 1.0 - darkEdgeOpacity;
-
-    // Share the silhouette coverage with the bright rim, including its antialiasing fringe.
-    outColor = mix(outColor, texture(u_bg, v_uv), smoothstep(-0.001, 0.001, merged));
 
   }
 
