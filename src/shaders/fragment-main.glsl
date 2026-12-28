@@ -54,8 +54,7 @@ out vec4 fragColor;
 #include './lib/math.glsl'
 
 vec2 getNormal(vec2 p1, vec2 p2, vec2 p) {
-  // 使用场景尺度自适应的 eps
-  vec2 h = vec2(max(abs(dFdx(p.x)), 0.0001), max(abs(dFdy(p.y)), 0.0001));
+  vec2 h = vec2(1.0, 1.0);
 
   vec2 grad =
     vec2(
@@ -66,6 +65,14 @@ vec2 getNormal(vec2 p1, vec2 p2, vec2 p) {
 
   // return normalize(grad);
   return grad * 1.414213562 * 1000.0;
+}
+
+float edgeFalloff(float merged, float res1xY, float range, float hardness) {
+  if (range <= 0.0) return 0.0;
+  float ratio = 500.0 / range;
+  float base = clamp(1.0 + merged * res1xY / 1500.0 * ratio * ratio + hardness, 0.0, 1.0);
+  float b2 = base * base;
+  return b2 * b2 * base;
 }
 
 vec2 getNormal2(vec2 p1, vec2 p2, vec2 p) {
@@ -369,16 +376,7 @@ void main() {
       //     pow(tan(thetaI - thetaT) / tan(thetaI + thetaT), 2.0));
       // fresnelFactor = clamp(fresnelFactor, 0.0, 1.0);
 
-      float fresnelFactor = clamp(
-        pow(
-          1.0 +
-            merged * u_resolution1x.y / 1500.0 * pow(500.0 / u_refFresnelRange, 2.0) +
-            u_refFresnelHardness,
-          5.0
-        ),
-        0.0,
-        1.0
-      );
+      float fresnelFactor = edgeFalloff(merged, u_resolution1x.y, u_refFresnelRange, u_refFresnelHardness);
 
       if (edgeFactor <= 0.0) {
         outColor = texture(u_blurredBg, v_uv);
@@ -415,27 +413,9 @@ void main() {
         edgeFactor = 0.0;
       }
 
-      float fresnelFactor = clamp(
-        pow(
-          1.0 +
-            merged * u_resolution1x.y / 1500.0 * pow(500.0 / u_refFresnelRange, 2.0) +
-            u_refFresnelHardness,
-          5.0
-        ),
-        0.0,
-        1.0
-      );
+      float fresnelFactor = edgeFalloff(merged, u_resolution1x.y, u_refFresnelRange, u_refFresnelHardness);
 
-      float glareGeoFactor = clamp(
-        pow(
-          1.0 +
-            merged * u_resolution1x.y / 1500.0 * pow(500.0 / u_glareRange, 2.0) +
-            u_glareHardness,
-          5.0
-        ),
-        0.0,
-        1.0
-      );
+      float glareGeoFactor = edgeFalloff(merged, u_resolution1x.y, u_glareRange, u_glareHardness);
 
       if (edgeFactor <= 0.0) {
         outColor = texture(u_blurredBg, v_uv);
@@ -449,7 +429,7 @@ void main() {
       } else {
         vec2 normal = getNormal(p1, p2, gl_FragCoord.xy);
 
-        float glareAngle = (vec2ToAngle(normalize(normal)) - PI / 4.0 + u_glareAngle) * 2.0;
+        float glareAngle = (vec2ToAngle(normal) - PI / 4.0 + u_glareAngle) * 2.0;
         int glareFarside = 0;
         if (
           glareAngle > PI * (2.0 - 0.5) && glareAngle < PI * (4.0 - 0.5) ||
@@ -521,29 +501,28 @@ void main() {
       float nmerged = -1.0 * (merged * u_resolution1x.y);
 
       // calculate refraction edge factor:
-      float x_R_ratio = 1.0 - nmerged / u_refThickness;
-      float thetaI = safeAsin(pow(x_R_ratio, 2.0));
+      float x_R_ratio = max(1.0 - nmerged / u_refThickness, 0.0);
+      float thetaI = safeAsin(x_R_ratio * x_R_ratio);
       float thetaT = safeAsin(1.0 / u_refFactor * sin(thetaI));
       float edgeFactor = -1.0 * tan(thetaT - thetaI);
-      // Will have value > 0 inside of shape, force normalize here
-      if (nmerged >= u_refThickness) {
+      if (nmerged >= u_refThickness || u_refFactor <= 1.0) {
         edgeFactor = 0.0;
       }
 
+      float fresnelFactor = edgeFalloff(merged, u_resolution1x.y, u_refFresnelRange, u_refFresnelHardness);
+      float glareGeoFactor = edgeFalloff(merged, u_resolution1x.y, u_glareRange, u_glareHardness);
+
+      vec2 normal = vec2(0.0);
+      if (edgeFactor > 0.0 || fresnelFactor > 0.0 || glareGeoFactor > 0.0) {
+        normal = getNormal(p1, p2, gl_FragCoord.xy);
+      }
+
+      vec4 blurredPixel;
       if (edgeFactor <= 0.0) {
-        outColor = texture(u_blurredBg, v_uv);
-        outColor = mix(outColor, vec4(u_tint.r, u_tint.g, u_tint.b, 1.0), u_tint.a * 0.8);
+        blurredPixel = texture(u_blurredBg, v_uv);
       } else {
-        // height of glass edge:
-        // h = r - sqrt(r*r - x*x) // (0<=x<=r)
-        float edgeH = nmerged / u_refThickness;
-        // (u_refThickness - sqrt(u_refThickness * u_refThickness - nmerged * nmerged)) /
-        // u_refThickness;
-        // u_refThickness - pow(u_refThickness * u_refThickness - nmerged * nmerged, 0.5);
-        // u_refThickness - pow(u_refThickness * u_refThickness - nmerged * nmerged, 0.5);
-        // calculate parameters
-        vec2 normal = getNormal(p1, p2, gl_FragCoord.xy);
-        vec4 blurredPixel = getTextureDispersion(
+        float edgeH = clamp(nmerged / u_refThickness, 0.0, 1.0);
+        blurredPixel = getTextureDispersion(
           u_bg,
           u_blurredBg,
           u_blurEdge > 0
@@ -559,22 +538,13 @@ void main() {
             ),
           u_refDispersion
         );
+      }
 
-        // basic tint
-        outColor = mix(blurredPixel, vec4(u_tint.r, u_tint.g, u_tint.b, 1.0), u_tint.a * 0.8);
+      // basic tint
+      outColor = mix(blurredPixel, vec4(u_tint.r, u_tint.g, u_tint.b, 1.0), u_tint.a * 0.8);
 
-        // add fresnel
-        float fresnelFactor = clamp(
-          pow(
-            1.0 +
-              merged * u_resolution1x.y / 1500.0 * pow(500.0 / u_refFresnelRange, 2.0) +
-              u_refFresnelHardness,
-            5.0
-          ),
-          0.0,
-          1.0
-        );
-
+      // add fresnel
+      if (fresnelFactor > 0.0) {
         vec3 fresnelTintLCH = SRGB_TO_LCH(
           mix(vec3(1.0), vec3(u_tint.r, u_tint.g, u_tint.b), u_tint.a * 0.5)
         );
@@ -586,20 +556,11 @@ void main() {
           vec4(LCH_TO_SRGB(fresnelTintLCH), 1.0),
           fresnelFactor * u_refFresnelFactor * 0.7 * length(normal)
         );
+      }
 
-        // add glare
-        float glareGeoFactor = clamp(
-          pow(
-            1.0 +
-              merged * u_resolution1x.y / 1500.0 * pow(500.0 / u_glareRange, 2.0) +
-              u_glareHardness,
-            5.0
-          ),
-          0.0,
-          1.0
-        );
-
-        float glareAngle = (vec2ToAngle(normalize(normal)) - PI / 4.0 + u_glareAngle) * 2.0;
+      // add glare
+      if (glareGeoFactor > 0.0) {
+        float glareAngle = (vec2ToAngle(normal) - PI / 4.0 + u_glareAngle) * 2.0;
         int glareFarside = 0;
         if (
           glareAngle > PI * (2.0 - 0.5) && glareAngle < PI * (4.0 - 0.5) ||

@@ -71,6 +71,14 @@ fn getNormal(p1: vec2f, p2: vec2f, p: vec2f) -> vec2f {
   return grad * 1.414213562 * 1000.0;
 }
 
+fn edgeFalloff(merged: f32, res1xY: f32, range: f32, hardness: f32) -> f32 {
+  if (range <= 0.0) { return 0.0; }
+  let ratio = 500.0 / range;
+  let base = clamp(1.0 + merged * res1xY / 1500.0 * ratio * ratio + hardness, 0.0, 1.0);
+  let b2 = base * base;
+  return b2 * b2 * base;
+}
+
 // Safe normalize: returns zero vector instead of NaN when length is near zero
 fn safeNormalize(v: vec2f) -> vec2f {
   let len = length(v);
@@ -211,20 +219,27 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
     let nmerged = -1.0 * (merged * u_resolution1x.y);
 
     // calculate refraction edge factor
-    let x_R_ratio = 1.0 - nmerged / u.u_refThickness;
-    let thetaI = safeAsin(pow(x_R_ratio, 2.0));
+    let x_R_ratio = max(1.0 - nmerged / u.u_refThickness, 0.0);
+    let thetaI = safeAsin(x_R_ratio * x_R_ratio);
     let thetaT = safeAsin(1.0 / u.u_refFactor * sin(thetaI));
     var edgeFactor = -1.0 * tan(thetaT - thetaI);
-    if (nmerged >= u.u_refThickness) {
+    if (nmerged >= u.u_refThickness || u.u_refFactor <= 1.0) {
       edgeFactor = 0.0;
     }
 
+    let fresnelFactor = edgeFalloff(merged, u_resolution1x.y, u.u_refFresnelRange, u.u_refFresnelHardness);
+    let glareGeoFactor = edgeFalloff(merged, u_resolution1x.y, u.u_glareRange, u.u_glareHardness);
+
+    var normal = vec2f(0.0);
+    if (edgeFactor > 0.0 || fresnelFactor > 0.0 || glareGeoFactor > 0.0) {
+      normal = getNormal(p1, p2, pixel);
+    }
+
+    var blurredPixel: vec4f;
     if (edgeFactor <= 0.0) {
-      outColor = textureSampleLevel(u_blurredBg, u_sampler, v_uv, 0.0);
-      outColor = mix(outColor, vec4f(u.u_tint.r, u.u_tint.g, u.u_tint.b, 1.0), u.u_tint.a * 0.8);
+      blurredPixel = textureSampleLevel(u_blurredBg, u_sampler, v_uv, 0.0);
     } else {
-      let edgeH = nmerged / u.u_refThickness;
-      let normal = getNormal(p1, p2, pixel);
+      let edgeH = clamp(nmerged / u.u_refThickness, 0.0, 1.0);
 
       var blurMixRate: f32;
       if (u.u_blurEdge > 0) {
@@ -239,25 +254,19 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
         u.u_resolution.y / (u_resolution1x.x * u.u_dpr),
         1.0
       );
-      let blurredPixel = getTextureDispersion(
+      blurredPixel = getTextureDispersion(
         v_uv,
         blurMixRate,
         vec2f(refOffset.x, -refOffset.y),
         u.u_refDispersion
       );
+    }
 
-      // basic tint
-      outColor = mix(blurredPixel, vec4f(u.u_tint.r, u.u_tint.g, u.u_tint.b, 1.0), u.u_tint.a * 0.8);
+    // basic tint
+    outColor = mix(blurredPixel, vec4f(u.u_tint.r, u.u_tint.g, u.u_tint.b, 1.0), u.u_tint.a * 0.8);
 
-      // add fresnel
-      let fresnelFactor = clamp(
-        pow(
-          1.0 + merged * u_resolution1x.y / 1500.0 * pow(500.0 / u.u_refFresnelRange, 2.0) + u.u_refFresnelHardness,
-          5.0
-        ),
-        0.0, 1.0
-      );
-
+    // add fresnel
+    if (fresnelFactor > 0.0) {
       var fresnelTintLCH = SRGB_TO_LCH(
         mix(vec3f(1.0), vec3f(u.u_tint.r, u.u_tint.g, u.u_tint.b), u.u_tint.a * 0.5)
       );
@@ -269,16 +278,10 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
         vec4f(LCH_TO_SRGB(fresnelTintLCH), 1.0),
         fresnelFactor * u.u_refFresnelFactor * 0.7 * length(normal)
       );
+    }
 
-      // add glare
-      let glareGeoFactor = clamp(
-        pow(
-          1.0 + merged * u_resolution1x.y / 1500.0 * pow(500.0 / u.u_glareRange, 2.0) + u.u_glareHardness,
-          5.0
-        ),
-        0.0, 1.0
-      );
-
+    // add glare
+    if (glareGeoFactor > 0.0) {
       let glareAngle = (vec2ToAngle(safeNormalize(normal)) - PI / 4.0 + u.u_glareAngle) * 2.0;
       var glareFarside: i32 = 0;
       if ((glareAngle > PI * (2.0 - 0.5) && glareAngle < PI * (4.0 - 0.5)) || glareAngle < PI * (0.0 - 0.5)) {
