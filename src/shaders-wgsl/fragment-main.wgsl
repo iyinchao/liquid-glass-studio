@@ -93,14 +93,19 @@ fn vec2ToAngle(v: vec2f) -> f32 {
 
 fn getTextureDispersion(v_uv: vec2f, mixRate: f32, offset: vec2f, factor: f32) -> vec4f {
   var pixel = vec4f(1.0);
+  // Normal dispersion (n_B > n_G > n_R) with positive log-symmetric scaling
+  // so shorter wavelengths refract more strongly and no channel collapses to zero.
+  let scaleR = exp((N_R - 1.0) * factor);
+  let scaleG = 1.0;
+  let scaleB = exp((N_B - 1.0) * factor);
 
-  let bgR = textureSampleLevel(u_bg, u_sampler, v_uv + offset * (1.0 - (N_R - 1.0) * factor), 0.0).r;
-  let bgG = textureSampleLevel(u_bg, u_sampler, v_uv + offset * (1.0 - (N_G - 1.0) * factor), 0.0).g;
-  let bgB = textureSampleLevel(u_bg, u_sampler, v_uv + offset * (1.0 - (N_B - 1.0) * factor), 0.0).b;
+  let bgR = textureSampleLevel(u_bg, u_sampler, v_uv + offset * scaleR, 0.0).r;
+  let bgG = textureSampleLevel(u_bg, u_sampler, v_uv + offset * scaleG, 0.0).g;
+  let bgB = textureSampleLevel(u_bg, u_sampler, v_uv + offset * scaleB, 0.0).b;
 
-  let blurR = textureSampleLevel(u_blurredBg, u_sampler, v_uv + offset * (1.0 - (N_R - 1.0) * factor), 0.0).r;
-  let blurG = textureSampleLevel(u_blurredBg, u_sampler, v_uv + offset * (1.0 - (N_G - 1.0) * factor), 0.0).g;
-  let blurB = textureSampleLevel(u_blurredBg, u_sampler, v_uv + offset * (1.0 - (N_B - 1.0) * factor), 0.0).b;
+  let blurR = textureSampleLevel(u_blurredBg, u_sampler, v_uv + offset * scaleR, 0.0).r;
+  let blurG = textureSampleLevel(u_blurredBg, u_sampler, v_uv + offset * scaleG, 0.0).g;
+  let blurB = textureSampleLevel(u_blurredBg, u_sampler, v_uv + offset * scaleB, 0.0).b;
 
   pixel.r = mix(bgR, blurR, mixRate);
   pixel.g = mix(bgG, blurG, mixRate);
