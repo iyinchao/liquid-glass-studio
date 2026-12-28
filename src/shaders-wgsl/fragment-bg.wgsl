@@ -112,9 +112,11 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
     if (u.u_bgTextureReady != 1) {
       bgColor = vec3f(1.0 - chessboard(pixel / u.u_dpr, 20.0, 2) / 4.0);
     } else {
-      // v_uv matches WebGPU texture coords (y=0 at top), correct for texture sampling
+      // v_uv matches WebGPU texture coords (y=0 at top); composite premultiplied alpha over checkerboard.
       let uv = getCoverUV(v_uv, u.u_resolution.x / u.u_resolution.y, u.u_bgTextureRatio);
-      bgColor = textureSampleLevel(u_bgTexture, u_sampler, uv, 0.0).rgb;
+      let texel = textureSampleLevel(u_bgTexture, u_sampler, uv, 0.0);
+      let checker = vec3f(1.0 - chessboard(pixel / u.u_dpr, 20.0, 2) / 4.0);
+      bgColor = texel.rgb + checker * (1.0 - texel.a);
     }
   }
 
