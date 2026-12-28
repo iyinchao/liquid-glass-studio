@@ -513,7 +513,7 @@ export class GPUMultiPassRenderer implements IMultiPassRenderer {
    * 176     u_darkEdgeRange         f32      4
    * 180     u_contourCount          i32      4
    * 184     u_darkEdgeLighting      f32      4
-   * 188     padding                 i32      4
+   * 188     u_step                  i32      4   (reuses former _contourPad slot)
    * 192     u_cornerHorizontal      vec4f    16
    * 208     u_cornerVertical        vec4f    16
    * 224     u_contourPoints         vec4f[128] 2048
@@ -604,7 +604,7 @@ export class GPUMultiPassRenderer implements IMultiPassRenderer {
     f32[44] = uniforms.u_darkEdgeRange ?? 0.75;
     i32[45] = uniforms.u_contourCount ?? 0;
     f32[46] = uniforms.u_darkEdgeLighting ?? 0.25;
-    i32[47] = 0; // Reserved alignment slot (offset 188)
+    i32[47] = uniforms.STEP ?? 9; // u_step (offset 188)
     f32.set(uniforms.u_cornerHorizontal ?? [0, 0, 0, 0], 48);
     f32.set(uniforms.u_cornerVertical ?? [0, 0, 0, 0], 52);
     if (uniforms.u_contourPoints) f32.set(uniforms.u_contourPoints, 56);

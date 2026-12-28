@@ -255,9 +255,9 @@ void main() {
 
       float l = length(normal);
 
-      outColor = vec4(normalColor, l);
+      outColor = vec4(normalColor * clamp(l, 0.0, 1.0), 1.0);
     } else {
-      outColor = vec4(vec3(0.8), 0.0);
+      outColor = vec4(0.0, 0.0, 0.0, 1.0);
     }
     // step2: edge factors
   } else if (STEP <= 3) {
@@ -331,7 +331,7 @@ void main() {
               u_refDistance *
               u_dpr *
               vec2(
-                u_resolution.y / u_resolution1x.x, /* resolution independent */
+                u_resolution.y / (u_resolution1x.x * u_dpr), /* resolution independent */
                 1.0
               )
         );
@@ -391,10 +391,9 @@ void main() {
               u_refDistance *
               u_dpr *
               vec2(
-                u_resolution.y / u_resolution1x.x, /* resolution independent */
+                u_resolution.y / (u_resolution1x.x * u_dpr), /* resolution independent */
                 1.0
-              ),
-          u_refDispersion
+              )
         );
         outColor = mix(blurredPixel, vec4(1.0), fresnelFactor * u_refFresnelFactor * 0.7);
         // outColor = vec4(vec3(fresnelFactor), 1.0);
@@ -470,10 +469,9 @@ void main() {
               u_refDistance *
               u_dpr *
               vec2(
-                u_resolution.y / u_resolution1x.x, /* resolution independent */
+                u_resolution.y / (u_resolution1x.x * u_dpr), /* resolution independent */
                 1.0
-              ),
-          u_refDispersion
+              )
         );
         //
         // outColor = mix(
