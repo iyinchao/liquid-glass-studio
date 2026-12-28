@@ -298,8 +298,10 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
       var glareTintLCH = SRGB_TO_LCH(
         mix(blurredPixel.rgb, vec3f(u.u_tint.r, u.u_tint.g, u.u_tint.b), u.u_tint.a * 0.5)
       );
+      let glareChromaGain =
+        smoothstep(0.0, 5.0, glareTintLCH.y) * (1.0 - smoothstep(70.0, 100.0, glareTintLCH.x));
       glareTintLCH.x += 150.0 * glareAngleFactor * glareGeoFactor;
-      glareTintLCH.y += 30.0 * glareAngleFactor * glareGeoFactor;
+      glareTintLCH.y += 30.0 * glareAngleFactor * glareGeoFactor * glareChromaGain;
       glareTintLCH.x = clamp(glareTintLCH.x, 0.0, 120.0);
 
       let glareWeight = glareAngleFactor * glareGeoFactor * length(normal);

@@ -40,6 +40,7 @@ float UNCOMPAND_SRGB(float a) {
     : a / 12.92;
 }
 float COMPAND_RGB(float a) {
+  a = max(a, 0.0);
   return a <= 0.0031308
     ? 12.92 * a
     : 1.055 * pow(a, 0.41666666666) - 0.055;
@@ -81,7 +82,9 @@ vec3 SRGB_TO_LAB(vec3 srgb) {
   return XYZ_TO_LAB(SRGB_TO_XYZ(srgb));
 }
 vec3 LAB_TO_LCH(vec3 Lab) {
-  return vec3(Lab.x, sqrt(dot(Lab.yz, Lab.yz)), atan(Lab.z, Lab.y) * 57.2957795131);
+  float chroma = sqrt(dot(Lab.yz, Lab.yz));
+  float hue = chroma > 0.000001 ? atan(Lab.z, Lab.y) * 57.2957795131 : 0.0;
+  return vec3(Lab.x, chroma, hue);
 }
 vec3 SRGB_TO_LCH(vec3 srgb) {
   return LAB_TO_LCH(SRGB_TO_LAB(srgb));
