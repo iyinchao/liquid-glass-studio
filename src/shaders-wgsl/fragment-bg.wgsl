@@ -96,6 +96,11 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
   // v_uv has y=0 at top (WebGPU convention); compute GLSL-style uv with y=0 at bottom
   let gl_uv = vec2f(v_uv.x, 1.0 - v_uv.y);
 
+  // Take derivatives in uniform control flow and include the cover crop in the footprint.
+  let coverUV = getCoverUV(v_uv, u.u_resolution.x / u.u_resolution.y, u.u_bgTextureRatio);
+  let coverDx = dpdx(coverUV);
+  let coverDy = dpdy(coverUV);
+
   if (u.u_bgType <= 0) {
     bgColor = vec3f(1.0 - chessboard(pixel / u.u_dpr, 20.0, 2) / 4.0);
   } else if (u.u_bgType <= 1) {
@@ -112,9 +117,7 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
     if (u.u_bgTextureReady != 1) {
       bgColor = vec3f(1.0 - chessboard(pixel / u.u_dpr, 20.0, 2) / 4.0);
     } else {
-      // v_uv matches WebGPU texture coords (y=0 at top), correct for texture sampling
-      let uv = getCoverUV(v_uv, u.u_resolution.x / u.u_resolution.y, u.u_bgTextureRatio);
-      bgColor = textureSampleLevel(u_bgTexture, u_sampler, uv, 0.0).rgb;
+      bgColor = textureSampleGrad(u_bgTexture, u_sampler, coverUV, coverDx, coverDy).rgb;
     }
   }
 
