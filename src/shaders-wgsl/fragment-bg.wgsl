@@ -95,6 +95,9 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
   let pixel = vec2f(frag_coord.x, u.u_resolution.y - frag_coord.y);
   // v_uv has y=0 at top (WebGPU convention); compute GLSL-style uv with y=0 at bottom
   let gl_uv = vec2f(v_uv.x, 1.0 - v_uv.y);
+  // Compute screen-space UV gradients in uniform control flow for mipmapped sampling
+  let dUvDx = dpdx(v_uv);
+  let dUvDy = dpdy(v_uv);
 
   if (u.u_bgType <= 0) {
     bgColor = vec3f(1.0 - chessboard(pixel / u.u_dpr, 20.0, 2) / 4.0);
@@ -112,9 +115,15 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
     if (u.u_bgTextureReady != 1) {
       bgColor = vec3f(1.0 - chessboard(pixel / u.u_dpr, 20.0, 2) / 4.0);
     } else {
-      // v_uv matches WebGPU texture coords (y=0 at top), correct for texture sampling
-      let uv = getCoverUV(v_uv, u.u_resolution.x / u.u_resolution.y, u.u_bgTextureRatio);
-      bgColor = textureSampleLevel(u_bgTexture, u_sampler, uv, 0.0).rgb;
+      // v_uv matches WebGPU texture coords (y=0 at top), sample with cover-scaled gradients
+      let canvasAspect = u.u_resolution.x / u.u_resolution.y;
+      let uv = getCoverUV(v_uv, canvasAspect, u.u_bgTextureRatio);
+      let coverScale = select(
+        vec2f(canvasAspect / u.u_bgTextureRatio, 1.0),
+        vec2f(1.0, u.u_bgTextureRatio / canvasAspect),
+        canvasAspect > u.u_bgTextureRatio
+      );
+      bgColor = textureSampleGrad(u_bgTexture, u_sampler, uv, dUvDx * coverScale, dUvDy * coverScale).rgb;
     }
   }
 
