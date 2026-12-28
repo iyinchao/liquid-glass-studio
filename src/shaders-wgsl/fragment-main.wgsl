@@ -183,7 +183,15 @@ fn fs_main(@builtin(position) frag_coord: vec4f, @location(0) v_uv: vec2f) -> @l
     let reference = mix(length(rectangleGradient), length(circleGradient), h);
     // Preserve cancellation at the neck: normalizing this vector would amplify noise.
     let physicalPhase = doublePhase(gradient, reference * reference);
-    let phase = mix(arcPhase, physicalPhase, clamp(u.u_darkEdgeLighting, 0.0, 1.0));
+    var phase = mix(arcPhase, physicalPhase, clamp(u.u_darkEdgeLighting, 0.0, 1.0));
+    if (h > 0.0 && h < 1.0) {
+      // Across the smooth-union bridge, the two unmerged contour phases oppose the
+      // bridge normal by 180 degrees. Blend smoothly toward the merged SDF normal phase.
+      let gradSq = dot(gradient, gradient);
+      let gradRatio = sqrt(gradSq / max(reference * reference, 1e-12));
+      let neckPhase = doublePhase(gradient, gradSq) * smoothstep(0.05, 0.25, gradRatio);
+      phase = mix(phase, neckPhase, 4.0 * h * (1.0 - h));
+    }
     let signal = dot(phase, vec2f(cos(2.0 * u.u_glareAngle), -sin(2.0 * u.u_glareAngle)));
     let progress = acos(clamp(signal, -1.0, 1.0)) / PI;
     let arcRate = mix(u.u_contourPoints[0].w, 2.0 / (PI * 100.0), h);
