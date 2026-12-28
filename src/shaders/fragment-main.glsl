@@ -563,6 +563,9 @@ void main() {
         // basic tint
         outColor = mix(blurredPixel, vec4(u_tint.r, u_tint.g, u_tint.b, 1.0), u_tint.a * 0.8);
 
+        // Convert the per-device-pixel gradient to CSS pixels for lighting.
+        float normalStrength = length(normal) * u_dpr;
+
         // add fresnel
         float fresnelFactor = clamp(
           pow(
@@ -584,7 +587,7 @@ void main() {
         outColor = mix(
           outColor,
           vec4(LCH_TO_SRGB(fresnelTintLCH), 1.0),
-          fresnelFactor * u_refFresnelFactor * 0.7 * length(normal)
+          fresnelFactor * u_refFresnelFactor * 0.7 * normalStrength
         );
 
         // add glare
@@ -622,7 +625,7 @@ void main() {
         glareTintLCH.y += 30.0 * glareAngleFactor * glareGeoFactor;
         glareTintLCH.x = clamp(glareTintLCH.x, 0.0, 120.0);
 
-        float glareWeight = glareAngleFactor * glareGeoFactor * length(normal);
+        float glareWeight = glareAngleFactor * glareGeoFactor * normalStrength;
         outColor = mix(
           outColor,
           vec4(LCH_TO_SRGB(glareTintLCH), 1.0),
